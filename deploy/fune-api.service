@@ -14,6 +14,7 @@ Environment=FUNE_PORT=18794
 Environment=FUNE_DB_PATH=/var/lib/fune/fune.db
 Environment=FUNE_COVER_DIR=/var/lib/fune/covers
 Environment=FUNE_IMAGE_API_URL=http://127.0.0.1:3002/v1/images/generations
+EnvironmentFile=-/etc/fune-api.env
 ExecStart=/opt/fune-api/venv/bin/python /opt/fune-api/current/fune_api.py
 Restart=on-failure
 RestartSec=3

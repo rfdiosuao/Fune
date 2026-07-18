@@ -382,8 +382,60 @@ select:focus-visible {
 }
 
 .note-field,
-.pack-link-field {
+.pack-link-field,
+.address-field,
+.probe-feedback {
   grid-column: 1 / -1;
+}
+
+.address-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 9px;
+}
+
+.smart-fill-button {
+  min-width: 128px;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: var(--orange);
+  color: var(--ink);
+  cursor: pointer;
+  padding: 0 15px;
+  font-size: 12px;
+  font-weight: 900;
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+.smart-fill-button:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.smart-fill-button:disabled {
+  cursor: wait;
+  opacity: 0.68;
+}
+
+.smart-fill-button > span {
+  display: inline;
+  margin: 0 5px 0 0;
+  color: inherit;
+  font-size: 13px;
+}
+
+.probe-feedback {
+  margin: -10px 0 -4px;
+  border-left: 3px solid var(--green);
+  color: var(--muted);
+  padding-left: 10px;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.probe-feedback.is-error {
+  border-color: #c2462f;
+  color: #9a2f1e;
 }
 
 .submit-button {
@@ -851,6 +903,14 @@ footer a {
 
   .publish-panel form {
     grid-template-columns: 1fr;
+  }
+
+  .address-input-row {
+    grid-template-columns: 1fr;
+  }
+
+  .smart-fill-button {
+    min-height: 48px;
   }
 
   .note-field,

@@ -28,6 +28,20 @@ type Server = {
 };
 
 type PackMode = "none" | "required" | "optional";
+type Loader = NonNullable<Server["loader"]>;
+
+type ProbeSuggestion = {
+  address: string;
+  version: string;
+  reportedVersion: string;
+  loader: Loader;
+  motd: string;
+  note: string;
+  players: number;
+  maxPlayers: number;
+  hasIcon: boolean;
+  aiEnhanced: boolean;
+};
 
 const LOADER_LABELS: Record<NonNullable<Server["loader"]>, string> = {
   unknown: "类型未标",
@@ -61,6 +75,11 @@ export default function Home() {
   const [showForm, setShowForm] = useState(false);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
   const [packMode, setPackMode] = useState<PackMode>("required");
+  const [isProbing, setIsProbing] = useState(false);
+  const [probeFeedback, setProbeFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
   const modalRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -122,6 +141,80 @@ export default function Home() {
     navigator.clipboard.writeText(address);
     setCopiedIp(address);
     window.setTimeout(() => setCopiedIp(null), 1600);
+  }
+
+  async function probeAndFill() {
+    if (isProbing) return;
+    const panel = modalRef.current;
+    const addressInput = panel?.querySelector<HTMLInputElement>(
+      'input[name="address"]',
+    );
+    const address = addressInput?.value.trim() ?? "";
+    if (!address) {
+      setProbeFeedback({ kind: "error", text: "先给我一个服务器 IP。" });
+      addressInput?.focus();
+      return;
+    }
+
+    setIsProbing(true);
+    setSubmitError(null);
+    setProbeFeedback(null);
+    try {
+      const response = await fetch("/api/probe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address }),
+      });
+      const data = (await response.json()) as {
+        probe?: ProbeSuggestion;
+        error?: string;
+      };
+      if (!response.ok || !data.probe) {
+        throw new Error(data.error || "没有听到这个世界。");
+      }
+
+      const versionSelect = panel?.querySelector<HTMLSelectElement>(
+        'select[name="version"]',
+      );
+      const loaderSelect = panel?.querySelector<HTMLSelectElement>(
+        'select[name="loader"]',
+      );
+      const noteInput = panel?.querySelector<HTMLInputElement>(
+        'input[name="note"]',
+      );
+      if (
+        versionSelect &&
+        Array.from(versionSelect.options).some(
+          (option) => option.value === data.probe!.version,
+        )
+      ) {
+        versionSelect.value = data.probe.version;
+      }
+      if (loaderSelect && data.probe.loader !== "unknown") {
+        loaderSelect.value = data.probe.loader;
+      }
+      if (noteInput) noteInput.value = data.probe.note;
+
+      const loaderLabel =
+        data.probe.loader === "unknown"
+          ? "端类型需确认"
+          : LOADER_LABELS[data.probe.loader];
+      setProbeFeedback({
+        kind: "success",
+        text: `探到了 · ${data.probe.reportedVersion} · ${loaderLabel} · ${data.probe.players}/${data.probe.maxPlayers} 人${
+          data.probe.hasIcon ? " · 带图标" : ""
+        }，${
+          data.probe.aiEnhanced ? "AI 已整理宣传语" : "已带入服务器宣传语"
+        }。`,
+      });
+    } catch (error) {
+      setProbeFeedback({
+        kind: "error",
+        text: error instanceof Error ? error.message : "没有听到这个世界。",
+      });
+    } finally {
+      setIsProbing(false);
+    }
   }
 
   async function submitServer(event: FormEvent<HTMLFormElement>) {
@@ -186,7 +279,10 @@ export default function Home() {
           aria-controls="publish-dialog"
           aria-expanded={showForm}
           aria-haspopup="dialog"
-          onClick={() => setShowForm(true)}
+          onClick={() => {
+            setProbeFeedback(null);
+            setShowForm(true);
+          }}
         >
           <span aria-hidden="true">＋</span>
           丢个服
@@ -247,19 +343,40 @@ export default function Home() {
                 <span>NEW WORLD</span>
                 <h2 id="publish-title">把门打开</h2>
               </div>
-              <p>不用登录，填完就丢。</p>
+              <p>只填 IP，也能先让探针帮你。</p>
             </div>
             <form onSubmit={submitServer}>
-              <label>
+              <label className="address-field">
                 <span>服务器 IP</span>
-                <input
-                  name="address"
-                  placeholder="mc.example.com:25565"
-                  autoComplete="off"
-                  inputMode="url"
-                  required
-                />
+                <div className="address-input-row">
+                  <input
+                    name="address"
+                    placeholder="mc.example.com:25565"
+                    autoComplete="off"
+                    inputMode="url"
+                    onChange={() => setProbeFeedback(null)}
+                    required
+                  />
+                  <button
+                    className="smart-fill-button"
+                    type="button"
+                    onClick={probeAndFill}
+                    disabled={isProbing}
+                  >
+                    <span aria-hidden="true">✦</span>
+                    {isProbing ? "正在听…" : "AI 帮我填"}
+                  </button>
+                </div>
               </label>
+              {probeFeedback && (
+                <p
+                  className={`probe-feedback is-${probeFeedback.kind}`}
+                  role={probeFeedback.kind === "error" ? "alert" : "status"}
+                  aria-live="polite"
+                >
+                  {probeFeedback.text}
+                </p>
+              )}
               <label>
                 <span>游戏版本</span>
                 <select name="version" defaultValue="auto" required>

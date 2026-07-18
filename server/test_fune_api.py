@@ -1,4 +1,5 @@
 import base64
+import json
 import tempfile
 import unittest
 from io import BytesIO
@@ -48,7 +49,13 @@ class ProbeTests(unittest.TestCase):
                     "version": {"name": "1.21.1", "protocol": 767},
                 }
             ),
-            {"players": 7, "maxPlayers": 20, "version": "1.21.1"},
+            {
+                "players": 7,
+                "maxPlayers": 20,
+                "version": "1.21.1",
+                "motd": "A server",
+                "loader": "unknown",
+            },
         )
 
     def test_status_accepts_standard_server_icon(self):
@@ -62,6 +69,35 @@ class ProbeTests(unittest.TestCase):
             }
         )
         self.assertEqual(result["favicon"], favicon)
+
+    def test_motd_formatting_and_components_are_flattened(self):
+        self.assertEqual(
+            fune_api.normalize_motd(
+                {
+                    "text": "§a星露谷",
+                    "extra": [{"text": "\n今晚开荒"}],
+                }
+            ),
+            "星露谷 今晚开荒",
+        )
+
+    def test_loader_detection_is_conservative(self):
+        self.assertEqual(
+            fune_api.detect_loader({}, "Paper 1.21.11"),
+            "paper",
+        )
+        self.assertEqual(
+            fune_api.detect_loader(
+                {"forgeData": {"mods": [{"modId": "neoforge"}]}},
+                "1.21.1",
+            ),
+            "neoforge",
+        )
+        self.assertEqual(fune_api.detect_loader({}, "1.21.11"), "unknown")
+
+    def test_version_suggestion_only_uses_supported_exact_match(self):
+        self.assertEqual(fune_api.suggest_version("Paper 1.21.11"), "1.21.11")
+        self.assertEqual(fune_api.suggest_version("Requires 1.8 / 1.21"), "auto")
 
 
 class IconTests(unittest.TestCase):
@@ -164,6 +200,66 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(server["packMode"], "none")
         self.assertEqual(server["loader"], "vanilla")
         self.assertEqual(server["version"], "26.2")
+
+
+class InspectTests(unittest.TestCase):
+    @mock.patch.object(fune_api, "check_inspect_rate_limit")
+    @mock.patch.object(fune_api, "resolve_public_addresses", return_value=["1.1.1.1"])
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={
+            "players": 4,
+            "maxPlayers": 20,
+            "version": "Paper 1.21.11",
+            "motd": "今晚一起开荒",
+            "loader": "paper",
+            "favicon": "data:image/png;base64,icon",
+        },
+    )
+    def test_inspect_fills_only_observable_fields(self, ping, _resolve, _rate):
+        result = fune_api.inspect_server(
+            {"address": "play.example.com"}, "198.51.100.8"
+        )
+        self.assertEqual(result["address"], "play.example.com")
+        self.assertEqual(result["version"], "1.21.11")
+        self.assertEqual(result["loader"], "paper")
+        self.assertEqual(result["note"], "今晚一起开荒")
+        self.assertFalse(result["aiEnhanced"])
+        self.assertTrue(result["hasIcon"])
+        self.assertNotIn("auth", result)
+        self.assertNotIn("packUrl", result)
+        ping.assert_called_once_with("play.example.com", 25565, ["1.1.1.1"])
+
+    def test_ai_rewrites_motd_with_strict_json(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {"note": "今晚一起种田开荒"}, ensure_ascii=False
+                            )
+                        }
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+        with (
+            mock.patch.object(fune_api, "TEXT_API_URL", "https://api.example/v1"),
+            mock.patch.object(fune_api, "TEXT_API_KEY", "test-secret"),
+            mock.patch.object(fune_api, "urlopen", return_value=response) as open_url,
+        ):
+            note, enhanced = fune_api.generate_ai_note(
+                "星露谷休闲生存", "1.21.11", "fabric"
+            )
+        self.assertEqual(note, "今晚一起种田开荒")
+        self.assertTrue(enhanced)
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.example/v1/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-secret")
 
 
 class PromptTests(unittest.TestCase):
