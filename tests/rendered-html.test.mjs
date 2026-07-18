@@ -118,6 +118,10 @@ test("已移除临时骨架屏", async () => {
 
 test("发布入口使用弹窗与兼容海报", async () => {
   const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const nginx = await readFile(
+    new URL("../deploy/nginx-fune.conf", import.meta.url),
+    "utf8",
+  );
   const compatiblePoster = await stat(
     new URL("../public/hero-fune-share.jpg", import.meta.url),
   );
@@ -141,6 +145,15 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /协议编号/);
   assert.match(page, /SRV 自动寻址/);
   assert.match(page, /只读取服务器主动公开的信息，不模拟玩家登录/);
+  assert.match(page, /把坐标发出来/);
+  assert.match(page, /探针先替你听听这个世界/);
+  assert.doesNotMatch(page, /把门打开/);
+  assert.match(page, /shareServer/);
+  assert.match(page, /navigator\.share/);
+  assert.match(page, /分享这个服/);
+  assert.match(page, /专属链接 \/s\//);
+  assert.match(page, /window\.location\.pathname\.match/);
+  assert.match(page, /\^\\\/s\\\/\(\[0-9a-f\]\{16\}\)/);
   assert.match(page, />自动探测</);
   assert.match(page, /fetch\("\/api\/servers"/);
   assert.match(page, /server\.coverUrl/);
@@ -149,6 +162,8 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /封面生成中/);
   assert.match(page, /hero-fune-share\.jpg\?v=3/);
   assert.doesNotMatch(page, /hero-fune-\d+\.avif/);
+  assert.match(nginx, /location ~ "\^\/s\/\[0-9a-f\]\{16\}/);
+  assert.match(nginx, /proxy_pass http:\/\/127\.0\.0\.1:18794/);
   assert.ok(compatiblePoster.size < 300_000);
   await assert.rejects(
     access(new URL("../public/hero-fune-v3.png", import.meta.url)),

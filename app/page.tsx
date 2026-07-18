@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 
 type Server = {
   id: string;
+  shareUrl?: string;
   address: string;
   packUrl: string;
   packMode?: "none" | "required" | "optional";
@@ -116,6 +117,10 @@ export default function Home() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
+  const [shareResult, setShareResult] = useState<{
+    id: string;
+    text: string;
+  } | null>(null);
   const [packMode, setPackMode] = useState<PackMode>("required");
   const [isProbing, setIsProbing] = useState(false);
   const [probeFeedback, setProbeFeedback] = useState<{
@@ -125,6 +130,7 @@ export default function Home() {
   const [selectedServer, setSelectedServer] = useState<Server | null>(null);
   const modalRef = useRef<HTMLElement>(null);
   const detailsRef = useRef<HTMLElement>(null);
+  const deepLinkHandledRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -139,6 +145,21 @@ export default function Home() {
         const data = (await response.json()) as { servers: Server[] };
         if (!active) return;
         setServers(data.servers);
+        setSelectedServer((current) => {
+          if (current) {
+            return (
+              data.servers.find((server) => server.id === current.id) ?? current
+            );
+          }
+          if (deepLinkHandledRef.current) return null;
+          deepLinkHandledRef.current = true;
+          const match = window.location.pathname.match(
+            /^\/s\/([0-9a-f]{16})\/?$/,
+          );
+          return match
+            ? (data.servers.find((server) => server.id === match[1]) ?? null)
+            : null;
+        });
         setLoadError(false);
       } catch {
         if (active) setLoadError(true);
@@ -206,6 +227,36 @@ export default function Home() {
     navigator.clipboard.writeText(address);
     setCopiedIp(address);
     window.setTimeout(() => setCopiedIp(null), 1600);
+  }
+
+  async function shareServer(server: Server) {
+    const sharePath = server.shareUrl ?? `/s/${server.id}`;
+    const url = `${window.location.origin}${sharePath}`;
+    const shareData = {
+      title: `${server.address}｜${server.version} Minecraft 服务器｜服呢`,
+      text: server.note,
+      url,
+    };
+
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+        setShareResult({ id: server.id, text: "分享完成 ✓" });
+      } else {
+        await navigator.clipboard.writeText(url);
+        setShareResult({ id: server.id, text: "链接已复制 ✓" });
+      }
+      window.setTimeout(() => setShareResult(null), 1800);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      try {
+        await navigator.clipboard.writeText(url);
+        setShareResult({ id: server.id, text: "链接已复制 ✓" });
+        window.setTimeout(() => setShareResult(null), 1800);
+      } catch {
+        setShareResult(null);
+      }
+    }
   }
 
   async function probeAndFill() {
@@ -320,6 +371,7 @@ export default function Home() {
         ...current.filter((item) => item.id !== data.server!.id),
       ]);
       setShowForm(false);
+      setSelectedServer(data.server!);
       setPackMode("required");
       formElement.reset();
     } catch (error) {
@@ -408,9 +460,9 @@ export default function Home() {
             <div className="form-heading">
               <div>
                 <span>NEW WORLD</span>
-                <h2 id="publish-title">把门打开</h2>
+                <h2 id="publish-title">把坐标发出来</h2>
               </div>
-              <p>只填 IP，也能先让探针帮你。</p>
+              <p>只填 IP，探针先替你听听这个世界。</p>
             </div>
             <form onSubmit={submitServer}>
               <label className="address-field">
@@ -653,6 +705,23 @@ export default function Home() {
               {selectedServer.sampleCount ?? 1} 个近 24 小时采样点
               {(selectedServer.sampleCount ?? 1) < 12 ? "，数据正在积累" : ""}。
             </p>
+            <div className="probe-share-row">
+              <button
+                type="button"
+                onClick={() => void shareServer(selectedServer)}
+              >
+                <span aria-hidden="true">↗</span>
+                {shareResult?.id === selectedServer.id
+                  ? shareResult.text
+                  : "分享这个服"}
+              </button>
+              <a
+                href={selectedServer.shareUrl ?? `/s/${selectedServer.id}`}
+                aria-label={`打开 ${selectedServer.address} 的专属链接`}
+              >
+                专属链接 /s/{selectedServer.id.slice(0, 6)}…
+              </a>
+            </div>
             <p className="probe-privacy-note">
               只读取服务器主动公开的信息，不模拟玩家登录。
             </p>
@@ -682,7 +751,7 @@ export default function Home() {
               <p>
                 {loadError
                   ? "页面还在，稍后会自动重试。"
-                  : "第一个把门打开的人，会出现在这里。"}
+                  : "第一个把坐标发出来的人，会出现在这里。"}
               </p>
             </div>
           )}
@@ -758,9 +827,18 @@ export default function Home() {
               <div className="server-body">
                 <div className="address-row">
                   <code>{server.address}</code>
-                  <button type="button" onClick={() => copyIp(server.address)}>
-                    {copiedIp === server.address ? "IP 已进背包 ✓" : "复制 IP"}
-                  </button>
+                  <div className="address-actions">
+                    <button type="button" onClick={() => copyIp(server.address)}>
+                      {copiedIp === server.address ? "已复制 ✓" : "复制 IP"}
+                    </button>
+                    <button
+                      className="quick-share-button"
+                      type="button"
+                      onClick={() => void shareServer(server)}
+                    >
+                      {shareResult?.id === server.id ? shareResult.text : "分享"}
+                    </button>
+                  </div>
                 </div>
 
                 <p className="server-note">{server.note}</p>

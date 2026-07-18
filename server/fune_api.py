@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import html
 import ipaddress
 import json
 import logging
@@ -35,6 +36,12 @@ HOST = os.environ.get("FUNE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("FUNE_PORT", "18794"))
 DB_PATH = Path(os.environ.get("FUNE_DB_PATH", "/var/lib/fune/fune.db"))
 COVER_DIR = Path(os.environ.get("FUNE_COVER_DIR", "/var/lib/fune/covers"))
+STATIC_INDEX_PATH = Path(
+    os.environ.get("FUNE_STATIC_INDEX", "/var/www/fune/current/index.html")
+)
+PUBLIC_ORIGIN = os.environ.get("FUNE_PUBLIC_ORIGIN", "https://fune.heang.top").rstrip(
+    "/"
+)
 IMAGE_API_URL = os.environ.get(
     "FUNE_IMAGE_API_URL",
     "http://127.0.0.1:3002/v1/images/generations",
@@ -81,6 +88,7 @@ ALLOWED_LOADERS = {
     "hybrid",
 }
 ALLOWED_PACK_MODES = {"none", "required", "optional"}
+SHARE_PATH_PATTERN = re.compile(r"^/s/([0-9a-f]{16})/?$")
 
 logging.basicConfig(
     level=os.environ.get("FUNE_LOG_LEVEL", "INFO"),
@@ -408,6 +416,7 @@ def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
 
     return {
         "id": row["id"],
+        "shareUrl": f"/s/{row['id']}",
         "address": row["address"],
         "packUrl": row["pack_url"],
         "packMode": row["pack_mode"],
@@ -465,6 +474,155 @@ def list_servers() -> list[dict[str, object]]:
             (cutoff,),
         ).fetchall()
     return [row_to_payload(row) for row in rows]
+
+
+def get_server_payload(server_id: str) -> dict[str, object] | None:
+    cutoff = int(time.time()) - 24 * 60 * 60
+    with connect_db() as connection:
+        row = connection.execute(
+            """
+            SELECT servers.*,
+                   COUNT(probe_samples.checked_at) AS sample_count,
+                   COALESCE(SUM(probe_samples.online), 0) AS online_count,
+                   AVG(CASE WHEN probe_samples.online = 1
+                            THEN probe_samples.latency_ms END) AS average_latency_ms
+            FROM servers
+            LEFT JOIN probe_samples
+              ON probe_samples.server_id = servers.id
+             AND probe_samples.checked_at >= ?
+            WHERE servers.id = ?
+            GROUP BY servers.id
+            """,
+            (cutoff, server_id),
+        ).fetchone()
+    return row_to_payload(row) if row is not None else None
+
+
+def _replace_share_metadata(
+    document: str, pattern: str, replacement: str
+) -> str:
+    updated, count = re.subn(
+        pattern,
+        lambda _match: replacement,
+        document,
+        count=1,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if count:
+        return updated
+    return updated.replace("</head>", f"{replacement}</head>", 1)
+
+
+def build_share_document(server_id: str) -> str | None:
+    server = get_server_payload(server_id)
+    if server is None:
+        return None
+
+    document = STATIC_INDEX_PATH.read_text(encoding="utf-8")
+    address = str(server["address"])
+    version = str(server["version"])
+    note = str(server["note"])
+    status = "在线" if server["status"] == "online" else "暂时离线"
+    title = f"{address}｜{version} Minecraft 服务器｜服呢"
+    description = (
+        f"{note} · {status} · {server['players']}/{server['maxPlayers']} 人 · "
+        f"{server['auth']} · 服呢已验证 Minecraft Java 服务器"
+    )[:180]
+    share_url = f"{PUBLIC_ORIGIN}/s/{server_id}"
+    cover_url = server.get("coverUrl")
+    social_cover_path = COVER_DIR / f"{server_id}-share.jpg"
+    if isinstance(cover_url, str) and social_cover_path.is_file():
+        image_url = f"{PUBLIC_ORIGIN}/covers/{server_id}-share.jpg"
+        image_type = "image/jpeg"
+        image_width = "1200"
+        image_height = "800"
+    elif isinstance(cover_url, str) and cover_url.startswith("/covers/"):
+        image_url = f"{PUBLIC_ORIGIN}{cover_url}"
+        image_type = "image/webp"
+        image_width = "768"
+        image_height = "512"
+    else:
+        image_url = f"{PUBLIC_ORIGIN}/hero-fune-share.jpg"
+        image_type = "image/jpeg"
+        image_width = "1280"
+        image_height = "853"
+
+    escaped = {
+        "title": html.escape(title, quote=True),
+        "description": html.escape(description, quote=True),
+        "url": html.escape(share_url, quote=True),
+        "image": html.escape(image_url, quote=True),
+        "image_type": image_type,
+        "image_width": image_width,
+        "image_height": image_height,
+        "image_alt": html.escape(f"{address} 的 Minecraft 服务器封面", quote=True),
+    }
+    replacements = (
+        (r"<title>.*?</title>", f"<title>{escaped['title']}</title>"),
+        (
+            r'<meta\s+name=["\']description["\'][^>]*>',
+            f'<meta name="description" content="{escaped["description"]}">',
+        ),
+        (
+            r'<link\s+rel=["\']canonical["\'][^>]*>',
+            f'<link rel="canonical" href="{escaped["url"]}">',
+        ),
+        (
+            r'<meta\s+property=["\']og:title["\'][^>]*>',
+            f'<meta property="og:title" content="{escaped["title"]}">',
+        ),
+        (
+            r'<meta\s+property=["\']og:description["\'][^>]*>',
+            f'<meta property="og:description" content="{escaped["description"]}">',
+        ),
+        (
+            r'<meta\s+property=["\']og:url["\'][^>]*>',
+            f'<meta property="og:url" content="{escaped["url"]}">',
+        ),
+        (
+            r'<meta\s+property=["\']og:image["\'][^>]*>',
+            f'<meta property="og:image" content="{escaped["image"]}">',
+        ),
+        (
+            r'<meta\s+property=["\']og:image:type["\'][^>]*>',
+            f'<meta property="og:image:type" content="{escaped["image_type"]}">',
+        ),
+        (
+            r'<meta\s+property=["\']og:image:width["\'][^>]*>',
+            f'<meta property="og:image:width" content="{escaped["image_width"]}">',
+        ),
+        (
+            r'<meta\s+property=["\']og:image:height["\'][^>]*>',
+            f'<meta property="og:image:height" content="{escaped["image_height"]}">',
+        ),
+        (
+            r'<meta\s+property=["\']og:image:alt["\'][^>]*>',
+            f'<meta property="og:image:alt" content="{escaped["image_alt"]}">',
+        ),
+        (
+            r'<meta\s+name=["\']twitter:title["\'][^>]*>',
+            f'<meta name="twitter:title" content="{escaped["title"]}">',
+        ),
+        (
+            r'<meta\s+name=["\']twitter:description["\'][^>]*>',
+            f'<meta name="twitter:description" content="{escaped["description"]}">',
+        ),
+        (
+            r'<meta\s+name=["\']twitter:image["\'][^>]*>',
+            f'<meta name="twitter:image" content="{escaped["image"]}">',
+        ),
+    )
+    for pattern, replacement in replacements:
+        document = _replace_share_metadata(document, pattern, replacement)
+    return document
+
+
+def missing_share_document() -> str:
+    return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>这个服已经离开｜服呢</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#efe8d8;color:#171713;font-family:Arial,"PingFang SC",sans-serif}main{width:min(100% - 40px,520px);padding:32px;border:2px solid;border-radius:14px;background:#fffaf0;box-shadow:7px 7px 0}b{color:#ff6b3d;font:900 12px monospace;letter-spacing:.12em}h1{margin:10px 0;font-size:34px}p{color:#6d675b;line-height:1.7}a{display:inline-block;margin-top:12px;padding:12px 18px;border:2px solid;border-radius:7px;background:#ff6b3d;box-shadow:4px 4px 0;color:inherit;font-weight:900;text-decoration:none}</style>
+</head><body><main><b>SIGNAL LOST</b><h1>这个服已经离开。</h1><p>它可能已经连续离线 48 小时，或者分享链接不再有效。</p><a href="/">回到服呢找个服</a></main></body></html>"""
 
 
 def record_probe_sample(
@@ -978,6 +1136,8 @@ def generate_cover(server_id: str) -> None:
             (iso_now(), server_id),
         )
 
+    temporary_path: Path | None = None
+    social_temporary_path: Path | None = None
     try:
         prompt = build_cover_prompt(row["note"], row["version"], row["auth"])
         body = json.dumps(
@@ -1002,22 +1162,46 @@ def generate_cover(server_id: str) -> None:
         image_bytes = _download_generated_image(json.loads(response_body))
 
         temporary_path = COVER_DIR / f".{server_id}-{uuid.uuid4().hex}.webp"
+        social_temporary_path = (
+            COVER_DIR / f".{server_id}-{uuid.uuid4().hex}-share.jpg"
+        )
         final_path = COVER_DIR / f"{server_id}.webp"
+        social_final_path = COVER_DIR / f"{server_id}-share.jpg"
         with Image.open(BytesIO(image_bytes)) as source:
+            source_rgb = source.convert("RGB")
             cover = ImageOps.fit(
-                source.convert("RGB"),
+                source_rgb,
                 (768, 512),
                 method=Image.Resampling.LANCZOS,
             )
+            social_cover = ImageOps.fit(
+                source_rgb,
+                (1200, 800),
+                method=Image.Resampling.LANCZOS,
+            )
             cover.save(temporary_path, "WEBP", quality=78, method=6)
+            social_cover.save(
+                social_temporary_path,
+                "JPEG",
+                quality=84,
+                optimize=True,
+                progressive=True,
+            )
         os.replace(temporary_path, final_path)
+        os.replace(social_temporary_path, social_final_path)
         os.chmod(final_path, 0o644)
+        os.chmod(social_final_path, 0o644)
         with connect_db() as connection:
             connection.execute(
                 "UPDATE servers SET cover_status = 'ready', updated_at = ? WHERE id = ?",
                 (iso_now(), server_id),
             )
-        LOGGER.info("cover ready id=%s bytes=%s", server_id, final_path.stat().st_size)
+        LOGGER.info(
+            "cover ready id=%s bytes=%s social_bytes=%s",
+            server_id,
+            final_path.stat().st_size,
+            social_final_path.stat().st_size,
+        )
     except (
         OSError,
         ValueError,
@@ -1030,6 +1214,14 @@ def generate_cover(server_id: str) -> None:
                 "UPDATE servers SET cover_status = 'failed', updated_at = ? WHERE id = ?",
                 (iso_now(), server_id),
             )
+    finally:
+        for candidate in (temporary_path, social_temporary_path):
+            if candidate is None:
+                continue
+            try:
+                candidate.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def cover_worker() -> None:
@@ -1061,7 +1253,7 @@ def remove_expired_servers() -> None:
             "DELETE FROM servers WHERE id = ?", [(row["id"],) for row in expired]
         )
     for row in expired:
-        for suffix in (".webp", "-icon.webp"):
+        for suffix in (".webp", "-icon.webp", "-share.jpg"):
             try:
                 (COVER_DIR / f"{row['id']}{suffix}").unlink(missing_ok=True)
             except OSError:
@@ -1258,15 +1450,60 @@ class FuneHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_html(self, status: int, document: str, head_only: bool = False) -> None:
+        body = document.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, max-age=60")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(body)
+
+    def _send_share_page(self, path: str, head_only: bool = False) -> bool:
+        match = SHARE_PATH_PATTERN.fullmatch(path)
+        if match is None:
+            return False
+        try:
+            document = build_share_document(match.group(1))
+        except OSError:
+            LOGGER.exception("share template unavailable")
+            self._send_html(503, missing_share_document(), head_only)
+            return True
+        if document is None:
+            self._send_html(404, missing_share_document(), head_only)
+            return True
+        self._send_html(200, document, head_only)
+        return True
+
     def do_GET(self) -> None:
         path = urlparse(self.path).path
+        if self._send_share_page(path):
+            return
         if path == "/health":
             self._send_json(200, {"ok": True})
             return
         if path == "/api/servers":
             self._send_json(200, {"servers": list_servers()})
             return
+        server_match = re.fullmatch(r"/api/servers/([0-9a-f]{16})", path)
+        if server_match:
+            server = get_server_payload(server_match.group(1))
+            if server is None:
+                self._send_json(404, {"error": "这个服已经不在了。"})
+            else:
+                self._send_json(200, {"server": server})
+            return
         self._send_json(404, {"error": "没有这个入口。"})
+
+    def do_HEAD(self) -> None:
+        path = urlparse(self.path).path
+        if self._send_share_page(path, head_only=True):
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path

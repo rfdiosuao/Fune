@@ -27,6 +27,12 @@ def make_server_icon(size=(64, 64)):
     return f"data:image/png;base64,{encoded}"
 
 
+def make_cover_image(size=(1536, 1024)):
+    output = BytesIO()
+    Image.new("RGB", size, (34, 62, 122)).save(output, "PNG")
+    return output.getvalue()
+
+
 class AddressTests(unittest.TestCase):
     def test_domain_and_custom_port(self):
         self.assertEqual(
@@ -291,6 +297,114 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(listed["availability24h"], 75.0)
         self.assertEqual(listed["averageLatencyMs"], 100)
         self.assertEqual(listed["sampleCount"], 4)
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={
+            "players": 3,
+            "maxPlayers": 16,
+            "version": "1.21.1",
+            "latencyMs": 45,
+        },
+    )
+    def test_share_document_has_unique_safe_social_metadata(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        self.payload["note"] = "今晚 <开荒> & 一起玩"
+        server = fune_api.create_server(self.payload, "198.51.100.10")
+        template = Path(self.temporary_directory.name) / "index.html"
+        template.write_text(
+            """<!doctype html><html><head><title>old</title>
+<meta name="description" content="old"><link rel="canonical" href="https://old/">
+<meta property="og:title" content="old"><meta property="og:description" content="old">
+<meta property="og:url" content="https://old/"><meta property="og:image" content="https://old/image.jpg">
+<meta property="og:image:type" content="image/jpeg"><meta property="og:image:width" content="1">
+<meta property="og:image:height" content="1"><meta property="og:image:alt" content="old">
+<meta name="twitter:title" content="old"><meta name="twitter:description" content="old">
+<meta name="twitter:image" content="https://old/image.jpg"></head><body>服呢</body></html>""",
+            encoding="utf-8",
+        )
+        cover_path = fune_api.COVER_DIR / f"{server['id']}.webp"
+        cover_path.write_bytes(b"cover")
+        social_cover_path = fune_api.COVER_DIR / f"{server['id']}-share.jpg"
+        social_cover_path.write_bytes(b"social-cover")
+        with fune_api.connect_db() as connection:
+            connection.execute(
+                "UPDATE servers SET cover_status = 'ready' WHERE id = ?",
+                (server["id"],),
+            )
+
+        with (
+            mock.patch.object(fune_api, "STATIC_INDEX_PATH", template),
+            mock.patch.object(fune_api, "PUBLIC_ORIGIN", "https://fune.test"),
+        ):
+            document = fune_api.build_share_document(server["id"])
+
+        self.assertIsNotNone(document)
+        assert document is not None
+        self.assertIn(
+            f"<title>mc.example.com｜1.21.1 Minecraft 服务器｜服呢</title>",
+            document,
+        )
+        self.assertIn("今晚 &lt;开荒&gt; &amp; 一起玩", document)
+        self.assertIn(
+            f'<link rel="canonical" href="https://fune.test/s/{server["id"]}">',
+            document,
+        )
+        self.assertIn(
+            f'https://fune.test/covers/{server["id"]}-share.jpg', document
+        )
+        self.assertIn('content="image/jpeg"', document)
+        self.assertIn('property="og:image:width" content="1200"', document)
+        self.assertNotIn("https://old/", document)
+        self.assertEqual(server["shareUrl"], f"/s/{server['id']}")
+        self.assertIsNone(fune_api.build_share_document("0" * 16))
+
+    def test_missing_share_page_is_noindex(self):
+        document = fune_api.missing_share_document()
+        self.assertIn('name="robots" content="noindex"', document)
+        self.assertIn("这个服已经离开", document)
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={
+            "players": 1,
+            "maxPlayers": 10,
+            "version": "1.21.1",
+            "latencyMs": 51,
+        },
+    )
+    def test_cover_generation_creates_social_jpeg(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        server = fune_api.create_server(self.payload, "198.51.100.11")
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"{}"
+        with (
+            mock.patch.object(fune_api, "urlopen", return_value=response),
+            mock.patch.object(
+                fune_api,
+                "_download_generated_image",
+                return_value=make_cover_image(),
+            ),
+        ):
+            fune_api.generate_cover(server["id"])
+
+        with Image.open(fune_api.COVER_DIR / f"{server['id']}.webp") as cover:
+            self.assertEqual(cover.size, (768, 512))
+        with Image.open(
+            fune_api.COVER_DIR / f"{server['id']}-share.jpg"
+        ) as social_cover:
+            self.assertEqual(social_cover.format, "JPEG")
+            self.assertEqual(social_cover.size, (1200, 800))
 
 
 class InspectTests(unittest.TestCase):
