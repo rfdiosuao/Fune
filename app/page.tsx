@@ -284,7 +284,7 @@ export default function Home() {
                 type="submit"
                 disabled={isSubmitting}
               >
-                {isSubmitting ? "正在开门…" : "丢上来"}
+                {isSubmitting ? "正在验证服务器…" : "丢上来"}
               </button>
             </form>
           </section>

@@ -1,0 +1,13 @@
+[Unit]
+Description=Block direct WAN access to private Docker web services
+Requires=docker.service
+After=docker.service ufw.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/local/sbin/fune-docker-firewall
+RemainAfterExit=yes
+
+[Install]
+WantedBy=docker.service

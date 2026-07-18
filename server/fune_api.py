@@ -62,6 +62,7 @@ STOP_EVENT = threading.Event()
 PROBE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mc-probe")
 PROBE_ACTIVE: set[str] = set()
 PROBE_LOCK = threading.Lock()
+PUBLISH_PROBE_SLOTS = threading.BoundedSemaphore(8)
 RATE_HISTORY: dict[str, deque[float]] = defaultdict(deque)
 RATE_LOCK = threading.Lock()
 
@@ -304,9 +305,46 @@ def _pack_string(value: str) -> bytes:
     return _write_varint(len(encoded)) + encoded
 
 
-def ping_minecraft(host: str, port: int) -> dict[str, object]:
+def _validate_status_payload(payload: object) -> dict[str, object]:
+    if not isinstance(payload, dict) or "description" not in payload:
+        raise ValueError("missing Minecraft status fields")
+
+    players = payload.get("players")
+    version = payload.get("version")
+    if not isinstance(players, dict) or not isinstance(version, dict):
+        raise ValueError("invalid Minecraft status fields")
+
+    online = players.get("online")
+    maximum = players.get("max")
+    protocol = version.get("protocol")
+    version_name = version.get("name")
+    if any(
+        isinstance(value, bool) or not isinstance(value, int)
+        for value in (online, maximum, protocol)
+    ):
+        raise ValueError("invalid Minecraft status numbers")
+    if not 0 <= online <= 1_000_000 or not 0 <= maximum <= 1_000_000:
+        raise ValueError("invalid Minecraft player count")
+    if not -1 <= protocol <= 100_000:
+        raise ValueError("invalid Minecraft protocol version")
+    if not isinstance(version_name, str) or not version_name.strip():
+        raise ValueError("invalid Minecraft version name")
+
+    return {
+        "players": online,
+        "maxPlayers": maximum,
+        "version": version_name.strip()[:64],
+    }
+
+
+def ping_minecraft(
+    host: str, port: int, addresses: list[str] | None = None
+) -> dict[str, object]:
     last_error: Exception | None = None
-    for address in resolve_public_addresses(host, port):
+    resolved_addresses = (
+        addresses if addresses is not None else resolve_public_addresses(host, port)
+    )
+    for address in resolved_addresses[:2]:
         family = socket.AF_INET6 if ":" in address else socket.AF_INET
         connection = socket.socket(family, socket.SOCK_STREAM)
         connection.settimeout(4.5)
@@ -330,14 +368,8 @@ def ping_minecraft(host: str, port: int) -> dict[str, object]:
             if json_length > packet_length or json_length > 1_048_576:
                 raise ValueError("invalid status response length")
             payload = json.loads(_read_exact(connection, json_length))
-            players = payload.get("players") or {}
-            version = payload.get("version") or {}
-            return {
-                "players": max(0, int(players.get("online", 0))),
-                "maxPlayers": max(0, int(players.get("max", 0))),
-                "version": str(version.get("name") or "未知版本")[:64],
-            }
-        except (OSError, ValueError, json.JSONDecodeError) as error:
+            return _validate_status_payload(payload)
+        except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
             last_error = error
         finally:
             connection.close()
@@ -545,7 +577,6 @@ def scheduler() -> None:
 def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     check_rate_limit(client)
     host, port, address = parse_address(str(payload.get("address", "")))
-    resolve_public_addresses(host, port)
     pack_url = validate_pack_url(str(payload.get("packUrl", "")))
     note = validate_note(str(payload.get("note", "")))
     auth = str(payload.get("auth", "online"))
@@ -555,9 +586,38 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     if selected_version not in ALLOWED_VERSIONS:
         raise ValidationError("游戏版本不在可选范围内。")
 
+    with connect_db() as connection:
+        duplicate = connection.execute(
+            "SELECT 1 FROM servers WHERE address = ?", (address,)
+        ).fetchone()
+    if duplicate is not None:
+        raise ValidationError("这个服务器已经在这里了。")
+
+    addresses = resolve_public_addresses(host, port)
+    if not PUBLISH_PROBE_SLOTS.acquire(blocking=False):
+        raise ValidationError("现在探测的人有点多，过一会儿再试。")
+    try:
+        probe_result = ping_minecraft(host, port, addresses)
+    except (ConnectionError, OSError, ValueError) as error:
+        LOGGER.info(
+            "publish probe rejected host=%s port=%s reason=%s",
+            host,
+            port,
+            type(error).__name__,
+        )
+        raise ValidationError(
+            "没有检测到可加入的 Minecraft Java 服务器，请确认 IP、端口和运行状态。"
+        ) from error
+    finally:
+        PUBLISH_PROBE_SLOTS.release()
+
     server_id = uuid.uuid4().hex[:16]
     now = iso_now()
-    version = "探测中" if selected_version == "auto" else selected_version
+    version = (
+        str(probe_result["version"])
+        if selected_version == "auto"
+        else selected_version
+    )
     try:
         with connect_db() as connection:
             daily_cutoff = (utc_now() - timedelta(hours=24)).isoformat(
@@ -572,8 +632,9 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                 """
                 INSERT INTO servers (
                     id, address, host, port, pack_url, auth, note, version,
-                    version_auto, status, cover_status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'checking', ?, ?, ?)
+                    version_auto, players, max_players, status, cover_status,
+                    last_online_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?, ?)
                 """,
                 (
                     server_id,
@@ -585,7 +646,10 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                     note,
                     version,
                     1 if selected_version == "auto" else 0,
+                    probe_result["players"],
+                    probe_result["maxPlayers"],
                     cover_status,
+                    now,
                     now,
                     now,
                 ),
@@ -593,7 +657,6 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     except sqlite3.IntegrityError as error:
         raise ValidationError("这个服务器已经在这里了。") from error
 
-    PROBE_POOL.submit(probe_and_store, server_id)
     if cover_status == "queued":
         COVER_QUEUE.put(server_id)
     row = get_server(server_id)
