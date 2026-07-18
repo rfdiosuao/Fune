@@ -165,16 +165,17 @@ export default function Home() {
               alt="服呢海报：玩家在夜色方块世界中走向发出橙色问号信号的服务器探针"
             />
           </picture>
-          <h1 className="sr-only">
-            服呢 Minecraft 服务器列表与 IP 在线探针
-          </h1>
         </div>
         <div className="poster-caption" aria-hidden="true">
           <span>SERVER SIGNAL / 03</span>
           <strong>世界正在回应。</strong>
         </div>
+        <h1 className="hero-title">
+          Minecraft / 我的世界服务器列表
+          <span>真实在线 IP，一眼就能进服。</span>
+        </h1>
         <p className="hero-intro">
-          不用登录，找到正在在线的 Minecraft 服务器，查看人数、版本和登录方式，复制 IP 就能一起玩。
+          不用登录，找到正在在线的 Java 服务器，查看实时人数、版本、登录方式和整合包，复制 IP 就能一起玩。
         </p>
       </header>
 
@@ -390,6 +391,34 @@ export default function Home() {
               </div>
             </article>
           ))}
+        </div>
+      </section>
+
+      <section className="seo-guide" aria-labelledby="seo-guide-title">
+        <span className="section-kicker">ABOUT FUNE</span>
+        <h2 id="seo-guide-title">找一个真的 Minecraft 服务器</h2>
+        <p>
+          服呢只收录能通过在线探针的 Minecraft Java 服务器。每个房间都公开服务器 IP、实时玩家人数、游戏版本、正版或离线模式，以及需要的整合包下载链接。
+        </p>
+        <div className="seo-faq">
+          <details>
+            <summary>服呢是什么？</summary>
+            <p>
+              一个免登录的 Minecraft / 我的世界服务器列表与 IP 在线探针，打开就能找服、复制地址并加入游戏。
+            </p>
+          </details>
+          <details>
+            <summary>服务器 IP 会被验证吗？</summary>
+            <p>
+              会。提交的地址必须通过 Minecraft Java 服务器探针，确认真实在线后才会公开展示。
+            </p>
+          </details>
+          <details>
+            <summary>离线服务器会保留多久？</summary>
+            <p>
+              连续离线 48 小时后自动从列表消失，避免玩家复制到长期失效的 IP。
+            </p>
+          </details>
         </div>
       </section>
 

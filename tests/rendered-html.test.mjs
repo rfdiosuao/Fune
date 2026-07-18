@@ -43,7 +43,11 @@ test("服务器端渲染服呢首页", async () => {
   assert.match(html, /property="og:site_name" content="服呢"/);
   assert.match(html, /application\/ld\+json/);
   assert.match(html, /WebApplication/);
+  assert.match(html, /FAQPage/);
   assert.match(html, />丢个服</);
+  assert.match(html, /Minecraft \/ 我的世界服务器列表/);
+  assert.match(html, /找一个真的 Minecraft 服务器/);
+  assert.match(html, /服务器 IP 会被验证吗？/);
   assert.match(html, /每个房间都带服务器 IP/);
   assert.match(html, /连续离线 48 小时/);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape/);
@@ -80,12 +84,23 @@ test("提供搜索引擎抓取文件与品牌图标", async () => {
     new URL("../public/site.webmanifest", import.meta.url),
     "utf8",
   );
+  const indexNowKey = await readFile(
+    new URL("../public/indexnow-key.txt", import.meta.url),
+    "utf8",
+  );
+  const indexNowScript = await readFile(
+    new URL("../scripts/submit-indexnow.mjs", import.meta.url),
+    "utf8",
+  );
 
   assert.match(robots, /User-agent: \*/);
   assert.match(robots, /Sitemap: https:\/\/fune\.heang\.top/);
   assert.match(sitemap, /<loc>https:\/\/fune\.heang\.top\/<\/loc>/);
   assert.match(sitemap, /<image:image>/);
   assert.equal(JSON.parse(manifest).lang, "zh-CN");
+  assert.match(indexNowKey.trim(), /^[a-f0-9]{32}$/);
+  assert.match(indexNowScript, /https:\/\/api\.indexnow\.org\/indexnow/);
+  assert.match(indexNowScript, /keyLocation/);
 
   for (const size of [32, 180, 192, 512]) {
     const icon = await stat(

@@ -5,7 +5,7 @@ const SITE_URL = "https://fune.heang.top";
 const SITE_NAME = "服呢";
 const SITE_TITLE = "Minecraft服务器列表与IP在线探针｜服呢";
 const SITE_DESCRIPTION =
-  "服呢是极简的 Minecraft 服务器列表与在线探针：免登录发布服务器 IP、整合包下载链接、游戏版本和正版或离线模式，快速查看在线人数；连续离线 48 小时自动下架。";
+  "服呢是极简的 Minecraft（我的世界）Java 服务器列表与在线 IP 探针：免登录查看服务器地址、实时人数、游戏版本、整合包和正版或离线模式；连续离线 48 小时自动下架。";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -29,9 +29,12 @@ export const metadata: Metadata = {
   referrer: "origin-when-cross-origin",
   keywords: [
     "Minecraft服务器",
+    "我的世界服务器",
     "MC服务器",
     "Minecraft服务器列表",
+    "我的世界服务器列表",
     "Minecraft服务器IP",
+    "我的世界服务器IP",
     "MC联机",
     "Minecraft联机",
     "整合包服务器",
@@ -125,8 +128,9 @@ const structuredData = {
       "@id": `${SITE_URL}/#website`,
       url: SITE_URL,
       name: SITE_NAME,
-      alternateName: "服呢 MC服务器列表",
+      alternateName: ["服呢 MC服务器列表", "服呢 我的世界服务器列表"],
       description: SITE_DESCRIPTION,
+      keywords: "Minecraft服务器, 我的世界服务器, MC服务器, 服务器IP, Java服务器列表",
       inLanguage: "zh-CN",
       publisher: { "@id": `${SITE_URL}/#organization` },
     },
@@ -173,6 +177,37 @@ const structuredData = {
         "标注游戏版本和登录方式",
         "提供整合包下载链接",
         "连续离线 48 小时自动下架",
+      ],
+    },
+    {
+      "@type": "FAQPage",
+      "@id": `${SITE_URL}/#faq`,
+      inLanguage: "zh-CN",
+      mainEntity: [
+        {
+          "@type": "Question",
+          name: "服呢是什么？",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "服呢是免登录的 Minecraft Java 服务器列表与在线 IP 探针，玩家可以查看真实在线状态、人数、版本、登录方式和整合包链接。",
+          },
+        },
+        {
+          "@type": "Question",
+          name: "服务器 IP 会被验证吗？",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "会。提交的地址必须通过 Minecraft Java 服务器探针，确认服务器真实在线后才会公开展示。",
+          },
+        },
+        {
+          "@type": "Question",
+          name: "离线服务器会保留多久？",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "服务器连续离线 48 小时后会自动从列表中消失，避免玩家复制到长期失效的 IP。",
+          },
+        },
       ],
     },
   ],
