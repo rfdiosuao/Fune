@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 type Server = {
   id: number;
@@ -58,6 +58,30 @@ export default function Home() {
   const [servers, setServers] = useState(starterServers);
   const [showForm, setShowForm] = useState(false);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
+  const modalRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!showForm) return;
+
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const addressInput = modalRef.current?.querySelector<HTMLInputElement>(
+      'input[name="address"]',
+    );
+
+    document.body.classList.add("modal-open");
+    window.requestAnimationFrame(() => addressInput?.focus());
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setShowForm(false);
+    }
+
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.classList.remove("modal-open");
+      document.removeEventListener("keydown", closeOnEscape);
+      previousFocus?.focus();
+    };
+  }, [showForm]);
 
   function copyIp(address: string) {
     navigator.clipboard.writeText(address);
@@ -115,19 +139,33 @@ export default function Home() {
         <button
           className="publish-button"
           type="button"
+          aria-controls="publish-dialog"
           aria-expanded={showForm}
-          onClick={() => setShowForm((current) => !current)}
+          aria-haspopup="dialog"
+          onClick={() => setShowForm(true)}
         >
-          {showForm ? "收起" : "丢个服"}
+          <span aria-hidden="true">＋</span>
+          丢个服
         </button>
       </nav>
 
       <header className="hero" id="top">
         <div className="hero-poster">
-          <img
-            src="/hero-fune-v3.png"
-            alt="服呢海报：玩家在夜色方块世界中走向发出橙色问号信号的服务器探针"
-          />
+          <picture>
+            <source
+              type="image/avif"
+              srcSet="/hero-fune-768.avif 768w, /hero-fune-1280.avif 1280w"
+              sizes="(max-width: 640px) calc(100vw - 28px), 1120px"
+            />
+            <img
+              src="/hero-fune-share.jpg"
+              width={1536}
+              height={1024}
+              fetchPriority="high"
+              decoding="async"
+              alt="服呢海报：玩家在夜色方块世界中走向发出橙色问号信号的服务器探针"
+            />
+          </picture>
           <h1 className="sr-only">服呢？找个服，一起玩。</h1>
         </div>
         <div className="poster-caption" aria-hidden="true">
@@ -137,60 +175,89 @@ export default function Home() {
       </header>
 
       {showForm && (
-        <section className="publish-panel" aria-label="发布服务器">
-          <div className="form-heading">
-            <div>
-              <span>NEW WORLD</span>
-              <h2>把门打开</h2>
-            </div>
-            <p>不用登录，四样就够。</p>
-          </div>
-          <form onSubmit={submitServer}>
-            <label>
-              <span>服务器 IP</span>
-              <input
-                name="address"
-                placeholder="mc.example.com:25565"
-                autoComplete="off"
-                required
-              />
-            </label>
-            <label>
-              <span>整合包链接</span>
-              <input
-                name="packUrl"
-                type="url"
-                placeholder="https://..."
-                autoComplete="off"
-                required
-              />
-            </label>
-            <fieldset>
-              <legend>登录方式</legend>
-              <label className="radio-label">
-                <input name="auth" type="radio" value="online" defaultChecked />
-                <span>正版</span>
-              </label>
-              <label className="radio-label">
-                <input name="auth" type="radio" value="offline" />
-                <span>离线</span>
-              </label>
-            </fieldset>
-            <label className="note-field">
-              <span>一句话</span>
-              <input
-                name="note"
-                maxLength={36}
-                placeholder="今晚八点开荒，来了就开。"
-                autoComplete="off"
-                required
-              />
-            </label>
-            <button className="submit-button" type="submit">
-              丢上来
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowForm(false);
+          }}
+        >
+          <section
+            className="publish-panel"
+            id="publish-dialog"
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="publish-title"
+          >
+            <button
+              className="modal-close"
+              type="button"
+              aria-label="关闭发布窗口"
+              onClick={() => setShowForm(false)}
+            >
+              ×
             </button>
-          </form>
-        </section>
+            <div className="form-heading">
+              <div>
+                <span>NEW WORLD</span>
+                <h2 id="publish-title">把门打开</h2>
+              </div>
+              <p>不用登录，四样就够。</p>
+            </div>
+            <form onSubmit={submitServer}>
+              <label>
+                <span>服务器 IP</span>
+                <input
+                  name="address"
+                  placeholder="mc.example.com:25565"
+                  autoComplete="off"
+                  inputMode="url"
+                  required
+                />
+              </label>
+              <label>
+                <span>整合包链接</span>
+                <input
+                  name="packUrl"
+                  type="url"
+                  placeholder="https://..."
+                  autoComplete="off"
+                  inputMode="url"
+                  required
+                />
+              </label>
+              <fieldset>
+                <legend>登录方式</legend>
+                <label className="radio-label">
+                  <input
+                    name="auth"
+                    type="radio"
+                    value="online"
+                    defaultChecked
+                  />
+                  <span>正版</span>
+                </label>
+                <label className="radio-label">
+                  <input name="auth" type="radio" value="offline" />
+                  <span>离线</span>
+                </label>
+              </fieldset>
+              <label className="note-field">
+                <span>一句话</span>
+                <input
+                  name="note"
+                  maxLength={36}
+                  placeholder="今晚八点开荒，来了就开。"
+                  autoComplete="off"
+                  required
+                />
+              </label>
+              <button className="submit-button" type="submit">
+                丢上来
+              </button>
+            </form>
+          </section>
+        </div>
       )}
 
       <section className="server-section" aria-labelledby="server-title">
@@ -207,7 +274,11 @@ export default function Home() {
             <article className="server-card" key={server.id}>
               <div className="server-cover">
                 <img
-                  src="/hero-fune-v3.png"
+                  src="/hero-fune-768.avif"
+                  width={768}
+                  height={512}
+                  loading="lazy"
+                  decoding="async"
                   alt=""
                   style={{ objectPosition: server.coverPosition }}
                 />

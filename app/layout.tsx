@@ -23,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const origin = host
     ? `${protocol}://${host}`
     : "https://fune-mc.bushy-koi-9345.chatgpt.site";
-  const posterUrl = `${origin}/hero-fune-v3.png`;
+  const posterUrl = `${origin}/hero-fune-share.jpg`;
 
   return {
     title: "服呢 — 找个服，一起玩",
@@ -34,8 +34,8 @@ export async function generateMetadata(): Promise<Metadata> {
       images: [
         {
           url: posterUrl,
-          width: 1536,
-          height: 1024,
+          width: 1280,
+          height: 853,
           alt: "服呢服务器探针海报",
         },
       ],

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, stat } from "node:fs/promises";
 import test from "node:test";
 
 const templateRoot = new URL("../", import.meta.url);
@@ -43,4 +43,24 @@ test("已移除临时骨架屏", async () => {
   const packageJson = await readFile(new URL("../package.json", import.meta.url), "utf8");
   assert.doesNotMatch(packageJson, /react-loading-skeleton/);
   await assert.rejects(access(new URL("app\/_sites-preview", templateRoot)));
+});
+
+test("发布入口使用弹窗与轻量海报", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const desktopPoster = await stat(
+    new URL("../public/hero-fune-1280.avif", import.meta.url),
+  );
+  const mobilePoster = await stat(
+    new URL("../public/hero-fune-768.avif", import.meta.url),
+  );
+
+  assert.match(page, /role="dialog"/);
+  assert.match(page, /aria-modal="true"/);
+  assert.match(page, /closeOnEscape/);
+  assert.match(page, /hero-fune-768\.avif/);
+  assert.ok(desktopPoster.size < 150_000);
+  assert.ok(mobilePoster.size < 80_000);
+  await assert.rejects(
+    access(new URL("../public/hero-fune-v3.png", import.meta.url)),
+  );
 });
