@@ -545,6 +545,82 @@ select:focus-visible {
   accent-color: var(--orange);
 }
 
+.version-compatibility {
+  grid-column: 1 / -1;
+  border: 1px dashed var(--line) !important;
+  border-radius: 8px;
+  background: #f3ead9;
+  padding: 13px 14px 14px !important;
+}
+
+.version-compatibility > legend {
+  width: auto;
+  margin: 0 0 3px;
+  background: var(--card);
+  color: var(--ink);
+  padding: 0 7px;
+}
+
+.version-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.version-toggle > input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--orange);
+}
+
+.publish-panel .version-toggle > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--ink);
+}
+
+.version-toggle strong {
+  font-size: 12px;
+}
+
+.version-toggle small {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.version-range-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 10px;
+  margin-top: 13px;
+}
+
+.version-range-fields label > span {
+  margin-bottom: 6px;
+  font-size: 10px;
+}
+
+.version-range-fields select {
+  height: 44px;
+  background: var(--card);
+}
+
+.version-range-arrow {
+  display: grid;
+  height: 44px;
+  place-items: center;
+  color: var(--orange);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 18px;
+  font-weight: 900;
+}
+
 .note-field,
 .pack-link-field,
 .address-field,
@@ -962,6 +1038,7 @@ select:focus-visible {
 .card-footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   color: var(--muted);
   font-size: 10px;
@@ -978,6 +1055,13 @@ select:focus-visible {
   margin-left: auto;
   background: color-mix(in srgb, var(--green) 24%, var(--card));
   color: var(--ink);
+}
+
+.card-footer > .version-multi {
+  background: color-mix(in srgb, var(--blue) 17%, var(--card));
+  color: var(--blue);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-weight: 850;
 }
 
 .card-footer a {
@@ -1179,8 +1263,17 @@ footer a {
   }
 
   .note-field,
+  .version-compatibility,
   .submit-button {
     grid-column: 1;
+  }
+
+  .version-range-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .version-range-arrow {
+    display: none;
   }
 
   .submit-button {

@@ -77,6 +77,76 @@ ALLOWED_VERSIONS = {
     "1.16.5",
     "1.12.2",
 }
+COMPATIBILITY_VERSION_ORDER = (
+    "1.7.x",
+    "1.8.x",
+    "1.9",
+    "1.9.1",
+    "1.9.2",
+    "1.9.3/4",
+    "1.10.x",
+    "1.11",
+    "1.11.1/2",
+    "1.12",
+    "1.12.1",
+    "1.12.2",
+    "1.13",
+    "1.13.1",
+    "1.13.2",
+    "1.14",
+    "1.14.1",
+    "1.14.2",
+    "1.14.3",
+    "1.14.4",
+    "1.15",
+    "1.15.1",
+    "1.15.2",
+    "1.16",
+    "1.16.1",
+    "1.16.2",
+    "1.16.3",
+    "1.16.4/5",
+    "1.17",
+    "1.17.1",
+    "1.18/1",
+    "1.18.2",
+    "1.19",
+    "1.19.1/2",
+    "1.19.3",
+    "1.19.4",
+    "1.20/.1",
+    "1.20.2",
+    "1.20.3/4",
+    "1.20.5/6",
+    "1.21/.1",
+    "1.21.2/3",
+    "1.21.4",
+    "1.21.5",
+    "1.21.6",
+    "1.21.7/8",
+    "1.21.9/10",
+    "1.21.11",
+    "26.1.x",
+    "26.2",
+)
+COMPATIBILITY_VERSIONS = set(COMPATIBILITY_VERSION_ORDER)
+COMPATIBILITY_VERSION_INDEX = {
+    version: index for index, version in enumerate(COMPATIBILITY_VERSION_ORDER)
+}
+COMPATIBILITY_VERSION_LABELS = {
+    "1.9.3/4": "1.9.3/1.9.4",
+    "1.11.1/2": "1.11.1/1.11.2",
+    "1.16.4/5": "1.16.4/1.16.5",
+    "1.18/1": "1.18/1.18.1",
+    "1.19.1/2": "1.19.1/1.19.2",
+    "1.20/.1": "1.20/1.20.1",
+    "1.20.3/4": "1.20.3/1.20.4",
+    "1.20.5/6": "1.20.5/1.20.6",
+    "1.21/.1": "1.21/1.21.1",
+    "1.21.2/3": "1.21.2/1.21.3",
+    "1.21.7/8": "1.21.7/1.21.8",
+    "1.21.9/10": "1.21.9/1.21.10",
+}
 ALLOWED_LOADERS = {
     "unknown",
     "vanilla",
@@ -146,6 +216,9 @@ def init_storage() -> None:
                 note TEXT NOT NULL,
                 version TEXT NOT NULL,
                 version_auto INTEGER NOT NULL DEFAULT 0,
+                multi_version INTEGER NOT NULL DEFAULT 0,
+                min_version TEXT,
+                max_version TEXT,
                 players INTEGER NOT NULL DEFAULT 0,
                 max_players INTEGER NOT NULL DEFAULT 0,
                 protocol INTEGER,
@@ -184,6 +257,9 @@ def init_storage() -> None:
             "mod_count": "INTEGER",
             "srv_used": "INTEGER NOT NULL DEFAULT 0",
             "probe_target": "TEXT",
+            "multi_version": "INTEGER NOT NULL DEFAULT 0",
+            "min_version": "TEXT",
+            "max_version": "TEXT",
         }
         for column, definition in migrations.items():
             if column not in columns:
@@ -427,6 +503,9 @@ def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
         "auth": "正版" if row["auth"] == "online" else "离线",
         "note": row["note"],
         "version": row["version"],
+        "multiVersion": bool(row["multi_version"]),
+        "minVersion": row["min_version"],
+        "maxVersion": row["max_version"],
         "players": row["players"],
         "maxPlayers": row["max_players"],
         "protocol": row["protocol"],
@@ -521,12 +600,20 @@ def build_share_document(server_id: str) -> str | None:
     document = STATIC_INDEX_PATH.read_text(encoding="utf-8")
     address = str(server["address"])
     version = str(server["version"])
+    version_label = (
+        f"{COMPATIBILITY_VERSION_LABELS.get(str(server['minVersion']), server['minVersion'])}"
+        f"–{COMPATIBILITY_VERSION_LABELS.get(str(server['maxVersion']), server['maxVersion'])}"
+        if server["multiVersion"]
+        and server["minVersion"]
+        and server["maxVersion"]
+        else version
+    )
     note = str(server["note"])
     status = "在线" if server["status"] == "online" else "暂时离线"
-    title = f"{address}｜{version} Minecraft 服务器｜服呢"
+    title = f"{address}｜{version_label} Minecraft 服务器｜服呢"
     description = (
         f"{note} · {status} · {server['players']}/{server['maxPlayers']} 人 · "
-        f"{server['auth']} · 服呢已验证 Minecraft Java 服务器"
+        f"{version_label} 可进 · {server['auth']} · 服呢已验证 Minecraft Java 服务器"
     )[:180]
     share_url = f"{PUBLIC_ORIGIN}/s/{server_id}"
     cover_url = server.get("coverUrl")
@@ -785,6 +872,102 @@ def suggest_version(version_name: str) -> str:
         (candidate for candidate in candidates if candidate in ALLOWED_VERSIONS),
         "auto",
     )
+
+
+VERSION_RANGE_TOKEN = re.compile(
+    r"(?<![\d.])(?:26\.\d(?:\.(?:\d+|x))?|1\.\d{1,2}(?:\.(?:\d+|x))?)(?![\d.])",
+    re.IGNORECASE,
+)
+VERSION_RANGE_SEPARATOR = re.compile(r"^\s*(?:-|–|—|~|～|to|至)\s*$", re.IGNORECASE)
+COMPATIBILITY_ALIASES = {
+    "1.7": "1.7.x",
+    "1.7.2": "1.7.x",
+    "1.7.10": "1.7.x",
+    "1.8": "1.8.x",
+    "1.8.8": "1.8.x",
+    "1.8.9": "1.8.x",
+    "1.9.3": "1.9.3/4",
+    "1.9.4": "1.9.3/4",
+    "1.11.1": "1.11.1/2",
+    "1.11.2": "1.11.1/2",
+    "1.16.4": "1.16.4/5",
+    "1.16.5": "1.16.4/5",
+    "1.18": "1.18/1",
+    "1.18.1": "1.18/1",
+    "1.19.1": "1.19.1/2",
+    "1.19.2": "1.19.1/2",
+    "1.20": "1.20/.1",
+    "1.20.1": "1.20/.1",
+    "1.20.3": "1.20.3/4",
+    "1.20.4": "1.20.3/4",
+    "1.20.5": "1.20.5/6",
+    "1.20.6": "1.20.5/6",
+    "1.21": "1.21/.1",
+    "1.21.1": "1.21/.1",
+    "1.21.2": "1.21.2/3",
+    "1.21.3": "1.21.2/3",
+    "1.21.7": "1.21.7/8",
+    "1.21.8": "1.21.7/8",
+    "1.21.9": "1.21.9/10",
+    "1.21.10": "1.21.9/10",
+    "26.1": "26.1.x",
+    "26.1.1": "26.1.x",
+    "26.1.2": "26.1.x",
+}
+
+
+def _compatibility_bucket(token: str, boundary: str) -> str | None:
+    normalized = token.casefold()
+    if normalized in COMPATIBILITY_VERSIONS:
+        return normalized
+    if normalized in COMPATIBILITY_ALIASES:
+        return COMPATIBILITY_ALIASES[normalized]
+    if normalized.endswith(".x"):
+        prefix = normalized[:-2]
+        matching = [
+            version
+            for version in COMPATIBILITY_VERSION_ORDER
+            if version == normalized
+            or version.startswith(f"{prefix}.")
+            or version.startswith(f"{prefix}/")
+        ]
+        if matching:
+            return matching[0] if boundary == "min" else matching[-1]
+    return None
+
+
+def suggest_version_range(version_name: str) -> tuple[str, str] | None:
+    """Return a range only when the public version name explicitly advertises one."""
+    matches = list(VERSION_RANGE_TOKEN.finditer(version_name))
+    for left, right in zip(matches, matches[1:]):
+        if not VERSION_RANGE_SEPARATOR.fullmatch(
+            version_name[left.end() : right.start()]
+        ):
+            continue
+        minimum = _compatibility_bucket(left.group(), "min")
+        maximum = _compatibility_bucket(right.group(), "max")
+        if minimum is None or maximum is None:
+            continue
+        if COMPATIBILITY_VERSION_INDEX[minimum] < COMPATIBILITY_VERSION_INDEX[maximum]:
+            return minimum, maximum
+    return None
+
+
+def validate_version_range(
+    multi_version: bool, minimum: object, maximum: object
+) -> tuple[str | None, str | None]:
+    if not multi_version:
+        return None, None
+    min_version = str(minimum or "")
+    max_version = str(maximum or "")
+    if (
+        min_version not in COMPATIBILITY_VERSIONS
+        or max_version not in COMPATIBILITY_VERSIONS
+    ):
+        raise ValidationError("可进入版本不在支持范围内。")
+    if COMPATIBILITY_VERSION_INDEX[min_version] >= COMPATIBILITY_VERSION_INDEX[max_version]:
+        raise ValidationError("最高可进入版本需要高于最低版本。")
+    return min_version, max_version
 
 
 def note_from_motd(motd: str) -> str:
@@ -1294,10 +1477,14 @@ def inspect_server(payload: dict[str, object], client: str) -> dict[str, object]
     reported_version = str(result["version"])
     loader = str(result.get("loader", "unknown"))
     note, ai_enhanced = generate_ai_note(motd, reported_version, loader)
+    version_range = suggest_version_range(reported_version)
     return {
         "address": address,
         "version": suggest_version(reported_version),
         "reportedVersion": reported_version,
+        "multiVersionDetected": version_range is not None,
+        "minVersion": version_range[0] if version_range else None,
+        "maxVersion": version_range[1] if version_range else None,
         "loader": loader,
         "loaderConfidence": result.get("loaderConfidence", "unknown"),
         "modCount": result.get("modCount"),
@@ -1335,6 +1522,14 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     selected_version = str(payload.get("version", "auto"))
     if selected_version not in ALLOWED_VERSIONS:
         raise ValidationError("游戏版本不在可选范围内。")
+    multi_version_value = payload.get("multiVersion", False)
+    if not isinstance(multi_version_value, bool):
+        raise ValidationError("多版本设置不正确。")
+    min_version, max_version = validate_version_range(
+        multi_version_value,
+        payload.get("minVersion"),
+        payload.get("maxVersion"),
+    )
 
     with connect_db() as connection:
         duplicate = connection.execute(
@@ -1382,39 +1577,51 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                 """
                 INSERT INTO servers (
                     id, address, host, port, pack_url, pack_mode, loader, auth,
-                    note, version, version_auto, players, max_players, protocol,
-                    latency_ms, detected_loader, loader_confidence, mod_count,
-                    srv_used, probe_target, status, cover_status, last_online_at,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                          'online', ?, ?, ?, ?)
+                    note, version, version_auto, multi_version, min_version,
+                    max_version, players, max_players, protocol, latency_ms,
+                    detected_loader, loader_confidence, mod_count, srv_used,
+                    probe_target, status, cover_status, last_online_at, created_at,
+                    updated_at
+                ) VALUES (
+                    :id, :address, :host, :port, :pack_url, :pack_mode, :loader,
+                    :auth, :note, :version, :version_auto, :multi_version,
+                    :min_version, :max_version, :players, :max_players, :protocol,
+                    :latency_ms, :detected_loader, :loader_confidence, :mod_count,
+                    :srv_used, :probe_target, 'online', :cover_status,
+                    :last_online_at, :created_at, :updated_at
+                )
                 """,
-                (
-                    server_id,
-                    address,
-                    host,
-                    port,
-                    pack_url,
-                    pack_mode,
-                    loader,
-                    auth,
-                    note,
-                    version,
-                    1 if selected_version == "auto" else 0,
-                    probe_result["players"],
-                    probe_result["maxPlayers"],
-                    probe_result.get("protocol"),
-                    probe_result.get("latencyMs"),
-                    probe_result.get("loader", "unknown"),
-                    probe_result.get("loaderConfidence", "unknown"),
-                    probe_result.get("modCount"),
-                    1 if probe_result.get("srvUsed") else 0,
-                    probe_result.get("probeTarget"),
-                    cover_status,
-                    now,
-                    now,
-                    now,
-                ),
+                {
+                    "id": server_id,
+                    "address": address,
+                    "host": host,
+                    "port": port,
+                    "pack_url": pack_url,
+                    "pack_mode": pack_mode,
+                    "loader": loader,
+                    "auth": auth,
+                    "note": note,
+                    "version": version,
+                    "version_auto": 1 if selected_version == "auto" else 0,
+                    "multi_version": 1 if multi_version_value else 0,
+                    "min_version": min_version,
+                    "max_version": max_version,
+                    "players": probe_result["players"],
+                    "max_players": probe_result["maxPlayers"],
+                    "protocol": probe_result.get("protocol"),
+                    "latency_ms": probe_result.get("latencyMs"),
+                    "detected_loader": probe_result.get("loader", "unknown"),
+                    "loader_confidence": probe_result.get(
+                        "loaderConfidence", "unknown"
+                    ),
+                    "mod_count": probe_result.get("modCount"),
+                    "srv_used": 1 if probe_result.get("srvUsed") else 0,
+                    "probe_target": probe_result.get("probeTarget"),
+                    "cover_status": cover_status,
+                    "last_online_at": now,
+                    "created_at": now,
+                    "updated_at": now,
+                },
             )
             record_probe_sample(
                 connection,

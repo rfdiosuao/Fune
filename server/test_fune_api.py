@@ -127,6 +127,20 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(fune_api.suggest_version("Paper 1.21.11"), "1.21.11")
         self.assertEqual(fune_api.suggest_version("Requires 1.8 / 1.21"), "auto")
 
+    def test_version_range_requires_an_explicit_public_range(self):
+        self.assertEqual(
+            fune_api.suggest_version_range("Velocity 1.7.2-1.21.11"),
+            ("1.7.x", "1.21.11"),
+        )
+        self.assertEqual(
+            fune_api.suggest_version_range("Via 1.8.x – 26.2"),
+            ("1.8.x", "26.2"),
+        )
+        self.assertIsNone(
+            fune_api.suggest_version_range("Requires 1.8 / 1.21")
+        )
+        self.assertIsNone(fune_api.suggest_version_range("Paper 1.21.11"))
+
     def test_srv_endpoint_is_resolved_before_public_address_check(self):
         record = mock.MagicMock()
         record.target = "node.example.net."
@@ -194,6 +208,19 @@ class PublishTests(unittest.TestCase):
         self.cover_patch.stop()
         self.db_patch.stop()
         self.temporary_directory.cleanup()
+
+    def test_storage_migrates_existing_servers_table(self):
+        with fune_api.connect_db() as connection:
+            connection.execute("ALTER TABLE servers DROP COLUMN multi_version")
+            connection.execute("ALTER TABLE servers DROP COLUMN min_version")
+            connection.execute("ALTER TABLE servers DROP COLUMN max_version")
+        fune_api.init_storage()
+        with fune_api.connect_db() as connection:
+            columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(servers)").fetchall()
+            }
+        self.assertTrue({"multi_version", "min_version", "max_version"} <= columns)
 
     @mock.patch.object(fune_api, "check_rate_limit")
     @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
@@ -270,6 +297,43 @@ class PublishTests(unittest.TestCase):
     @mock.patch.object(
         fune_api,
         "ping_minecraft",
+        return_value={"players": 6, "maxPlayers": 30, "version": "1.21.11"},
+    )
+    def test_via_compatibility_range_is_stored(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        self.payload.update(
+            {
+                "multiVersion": True,
+                "minVersion": "1.8.x",
+                "maxVersion": "1.21.11",
+            }
+        )
+        server = fune_api.create_server(self.payload, "198.51.100.6")
+        self.assertTrue(server["multiVersion"])
+        self.assertEqual(server["minVersion"], "1.8.x")
+        self.assertEqual(server["maxVersion"], "1.21.11")
+
+    @mock.patch.object(fune_api, "check_rate_limit")
+    def test_reversed_compatibility_range_is_rejected(self, _rate):
+        self.payload.update(
+            {
+                "multiVersion": True,
+                "minVersion": "26.2",
+                "maxVersion": "1.8.x",
+            }
+        )
+        with self.assertRaisesRegex(
+            fune_api.ValidationError, "最高可进入版本"
+        ):
+            fune_api.create_server(self.payload, "198.51.100.7")
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
         return_value={
             "players": 1,
             "maxPlayers": 8,
@@ -314,7 +378,14 @@ class PublishTests(unittest.TestCase):
     def test_share_document_has_unique_safe_social_metadata(
         self, _ping, _resolve, _rate, _queue_put
     ):
-        self.payload["note"] = "今晚 <开荒> & 一起玩"
+        self.payload.update(
+            {
+                "note": "今晚 <开荒> & 一起玩",
+                "multiVersion": True,
+                "minVersion": "1.8.x",
+                "maxVersion": "1.21.11",
+            }
+        )
         server = fune_api.create_server(self.payload, "198.51.100.10")
         template = Path(self.temporary_directory.name) / "index.html"
         template.write_text(
@@ -347,7 +418,7 @@ class PublishTests(unittest.TestCase):
         self.assertIsNotNone(document)
         assert document is not None
         self.assertIn(
-            f"<title>mc.example.com｜1.21.1 Minecraft 服务器｜服呢</title>",
+            f"<title>mc.example.com｜1.8.x–1.21.11 Minecraft 服务器｜服呢</title>",
             document,
         )
         self.assertIn("今晚 &lt;开荒&gt; &amp; 一起玩", document)
@@ -440,6 +511,9 @@ class InspectTests(unittest.TestCase):
         self.assertTrue(result["hasIcon"])
         self.assertEqual(result["latencyMs"], 36)
         self.assertEqual(result["protocol"], 774)
+        self.assertFalse(result["multiVersionDetected"])
+        self.assertIsNone(result["minVersion"])
+        self.assertIsNone(result["maxVersion"])
         self.assertNotIn("auth", result)
         self.assertNotIn("packUrl", result)
         ping.assert_called_once_with("play.example.com", 25565, PUBLIC_ENDPOINT)

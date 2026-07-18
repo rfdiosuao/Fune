@@ -131,6 +131,13 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /closeOnEscape/);
   assert.match(page, /select name="version"/);
   assert.match(page, /26\.2（最新正式版）/);
+  assert.match(page, /服务器本体版本/);
+  assert.match(page, /Via 多版本可进/);
+  assert.match(page, /name="minVersion"/);
+  assert.match(page, /name="maxVersion"/);
+  assert.match(page, /multiVersionDetected/);
+  assert.match(page, /公开兼容/);
+  assert.match(page, /VIA /);
   assert.match(page, /select name="loader"/);
   assert.match(page, /NeoForge/);
   assert.match(page, /name="packMode"/);

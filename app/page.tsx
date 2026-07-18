@@ -20,6 +20,9 @@ type Server = {
   auth: "正版" | "离线";
   note: string;
   version: string;
+  multiVersion?: boolean;
+  minVersion?: string | null;
+  maxVersion?: string | null;
   players: number;
   maxPlayers: number;
   protocol?: number | null;
@@ -47,6 +50,9 @@ type ProbeSuggestion = {
   address: string;
   version: string;
   reportedVersion: string;
+  multiVersionDetected: boolean;
+  minVersion: string | null;
+  maxVersion: string | null;
   loader: Loader;
   loaderConfidence: "confirmed" | "detected" | "unknown";
   modCount: number | null;
@@ -79,6 +85,84 @@ const CONFIDENCE_LABELS = {
   declared: "服主填写",
   unknown: "待确认",
 } as const;
+
+const COMPATIBILITY_VERSIONS = [
+  "1.7.x",
+  "1.8.x",
+  "1.9",
+  "1.9.1",
+  "1.9.2",
+  "1.9.3/4",
+  "1.10.x",
+  "1.11",
+  "1.11.1/2",
+  "1.12",
+  "1.12.1",
+  "1.12.2",
+  "1.13",
+  "1.13.1",
+  "1.13.2",
+  "1.14",
+  "1.14.1",
+  "1.14.2",
+  "1.14.3",
+  "1.14.4",
+  "1.15",
+  "1.15.1",
+  "1.15.2",
+  "1.16",
+  "1.16.1",
+  "1.16.2",
+  "1.16.3",
+  "1.16.4/5",
+  "1.17",
+  "1.17.1",
+  "1.18/1",
+  "1.18.2",
+  "1.19",
+  "1.19.1/2",
+  "1.19.3",
+  "1.19.4",
+  "1.20/.1",
+  "1.20.2",
+  "1.20.3/4",
+  "1.20.5/6",
+  "1.21/.1",
+  "1.21.2/3",
+  "1.21.4",
+  "1.21.5",
+  "1.21.6",
+  "1.21.7/8",
+  "1.21.9/10",
+  "1.21.11",
+  "26.1.x",
+  "26.2",
+] as const;
+
+const COMPATIBILITY_VERSION_LABELS: Record<string, string> = {
+  "1.9.3/4": "1.9.3/1.9.4",
+  "1.11.1/2": "1.11.1/1.11.2",
+  "1.16.4/5": "1.16.4/1.16.5",
+  "1.18/1": "1.18/1.18.1",
+  "1.19.1/2": "1.19.1/1.19.2",
+  "1.20/.1": "1.20/1.20.1",
+  "1.20.3/4": "1.20.3/1.20.4",
+  "1.20.5/6": "1.20.5/1.20.6",
+  "1.21/.1": "1.21/1.21.1",
+  "1.21.2/3": "1.21.2/1.21.3",
+  "1.21.7/8": "1.21.7/1.21.8",
+  "1.21.9/10": "1.21.9/1.21.10",
+};
+
+function compatibilityVersionLabel(version: string) {
+  return COMPATIBILITY_VERSION_LABELS[version] ?? version;
+}
+
+function versionLabel(server: Server) {
+  return server.multiVersion && server.minVersion && server.maxVersion
+    ? `${compatibilityVersionLabel(server.minVersion)}–${compatibilityVersionLabel(server.maxVersion)}`
+    : server.version;
+}
 
 function formatLastOnline(value?: string | null) {
   if (!value) return "还没有记录";
@@ -122,6 +206,9 @@ export default function Home() {
     text: string;
   } | null>(null);
   const [packMode, setPackMode] = useState<PackMode>("required");
+  const [multiVersion, setMultiVersion] = useState(false);
+  const [minVersion, setMinVersion] = useState("1.8.x");
+  const [maxVersion, setMaxVersion] = useState("26.2");
   const [isProbing, setIsProbing] = useState(false);
   const [probeFeedback, setProbeFeedback] = useState<{
     kind: "success" | "error";
@@ -233,7 +320,7 @@ export default function Home() {
     const sharePath = server.shareUrl ?? `/s/${server.id}`;
     const url = `${window.location.origin}${sharePath}`;
     const shareData = {
-      title: `${server.address}｜${server.version} Minecraft 服务器｜服呢`,
+      title: `${server.address}｜${versionLabel(server)} Minecraft 服务器｜服呢`,
       text: server.note,
       url,
     };
@@ -310,6 +397,17 @@ export default function Home() {
         loaderSelect.value = data.probe.loader;
       }
       if (noteInput) noteInput.value = data.probe.note;
+      if (
+        data.probe.multiVersionDetected &&
+        data.probe.minVersion &&
+        data.probe.maxVersion
+      ) {
+        setMultiVersion(true);
+        setMinVersion(data.probe.minVersion);
+        setMaxVersion(data.probe.maxVersion);
+      } else {
+        setMultiVersion(false);
+      }
 
       const loaderLabel =
         data.probe.loader === "unknown"
@@ -321,6 +419,12 @@ export default function Home() {
           data.probe.latencyMs ? ` · ${data.probe.latencyMs}ms` : ""
         }${data.probe.srvUsed ? " · SRV 自动寻址" : ""}${
           data.probe.hasIcon ? " · 带图标" : ""
+        }${
+          data.probe.multiVersionDetected &&
+          data.probe.minVersion &&
+          data.probe.maxVersion
+            ? ` · 公开兼容 ${compatibilityVersionLabel(data.probe.minVersion)}–${compatibilityVersionLabel(data.probe.maxVersion)}`
+            : ""
         }，${
           data.probe.aiEnhanced ? "AI 已整理宣传语" : "已带入服务器宣传语"
         }。`,
@@ -356,6 +460,9 @@ export default function Home() {
           auth: form.get("auth") === "offline" ? "offline" : "online",
           note: String(form.get("note")),
           version: String(form.get("version") ?? "auto"),
+          multiVersion,
+          minVersion: multiVersion ? minVersion : null,
+          maxVersion: multiVersion ? maxVersion : null,
         }),
       });
       const data = (await response.json()) as {
@@ -373,6 +480,9 @@ export default function Home() {
       setShowForm(false);
       setSelectedServer(data.server!);
       setPackMode("required");
+      setMultiVersion(false);
+      setMinVersion("1.8.x");
+      setMaxVersion("26.2");
       formElement.reset();
     } catch (error) {
       setSubmitError(
@@ -497,7 +607,7 @@ export default function Home() {
                 </p>
               )}
               <label>
-                <span>游戏版本</span>
+                <span>服务器本体版本</span>
                 <select name="version" defaultValue="auto" required>
                   <option value="auto">自动探测</option>
                   <optgroup label="新版年号">
@@ -522,6 +632,58 @@ export default function Home() {
                   </optgroup>
                 </select>
               </label>
+              <fieldset className="version-compatibility">
+                <legend>玩家可进入版本</legend>
+                <label className="version-toggle">
+                  <input
+                    name="multiVersion"
+                    type="checkbox"
+                    checked={multiVersion}
+                    onChange={(event) => setMultiVersion(event.target.checked)}
+                  />
+                  <span>
+                    <strong>Via 多版本可进</strong>
+                    <small>由服主确认兼容范围</small>
+                  </span>
+                </label>
+                {multiVersion && (
+                  <div className="version-range-fields">
+                    <label>
+                      <span>最低版本</span>
+                      <select
+                        name="minVersion"
+                        value={minVersion}
+                        onChange={(event) => setMinVersion(event.target.value)}
+                        required
+                      >
+                        {COMPATIBILITY_VERSIONS.map((version) => (
+                          <option value={version} key={`min-${version}`}>
+                            {compatibilityVersionLabel(version)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <span className="version-range-arrow" aria-hidden="true">
+                      →
+                    </span>
+                    <label>
+                      <span>最高版本</span>
+                      <select
+                        name="maxVersion"
+                        value={maxVersion}
+                        onChange={(event) => setMaxVersion(event.target.value)}
+                        required
+                      >
+                        {COMPATIBILITY_VERSIONS.map((version) => (
+                          <option value={version} key={`max-${version}`}>
+                            {compatibilityVersionLabel(version)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+              </fieldset>
               <label>
                 <span>服务端类型</span>
                 <select name="loader" defaultValue="unknown" required>
@@ -668,8 +830,16 @@ export default function Home() {
                 <dd>{selectedServer.protocol ?? "未公开"}</dd>
               </div>
               <div>
-                <dt>游戏版本</dt>
+                <dt>服务器本体版本</dt>
                 <dd>{selectedServer.version}</dd>
+              </div>
+              <div>
+                <dt>玩家可进入版本</dt>
+                <dd>
+                  {selectedServer.multiVersion
+                    ? versionLabel(selectedServer)
+                    : `仅 ${selectedServer.version}`}
+                </dd>
               </div>
               <div>
                 <dt>服务端类型</dt>
@@ -876,7 +1046,17 @@ export default function Home() {
 
                 <div className="card-footer">
                   <span>{server.auth}</span>
-                  <span>{server.version}</span>
+                  <span
+                    className={server.multiVersion ? "version-multi" : undefined}
+                    title={
+                      server.multiVersion
+                        ? `Via 多版本可进，服务器本体为 ${server.version}`
+                        : "服务器版本"
+                    }
+                  >
+                    {server.multiVersion ? "VIA " : ""}
+                    {versionLabel(server)}
+                  </span>
                   {server.packMode === "none" || !server.packUrl ? (
                     <span className="pack-free">无需整合包</span>
                   ) : (
@@ -895,7 +1075,7 @@ export default function Home() {
         <span className="section-kicker">ABOUT FUNE</span>
         <h2 id="seo-guide-title">找一个真的 Minecraft 服务器</h2>
         <p>
-          服呢只收录能通过在线探针的 Minecraft Java 服务器。每个房间都公开服务器 IP、实时玩家人数、游戏版本、正版或离线模式，以及需要的整合包下载链接。
+          服呢只收录能通过在线探针的 Minecraft Java 服务器。每个房间都公开服务器 IP、实时玩家人数、服务器本体版本、Via 多版本兼容范围、正版或离线模式，以及需要的整合包下载链接。
         </p>
         <div className="seo-faq">
           <details>
@@ -914,6 +1094,12 @@ export default function Home() {
             <summary>离线服务器会保留多久？</summary>
             <p>
               连续离线 48 小时后自动从列表消失，避免玩家复制到长期失效的 IP。
+            </p>
+          </details>
+          <details>
+            <summary>Via 多版本可进是什么？</summary>
+            <p>
+              服主可以标注 ViaVersion、ViaBackwards 等插件实际支持的客户端版本范围，玩家不必只用服务器本体版本进入。
             </p>
           </details>
         </div>
