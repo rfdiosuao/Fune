@@ -158,7 +158,7 @@ export default function Home() {
           <picture>
             <source
               type="image/avif"
-              srcSet="/hero-fune-768.avif 768w, /hero-fune-1280.avif 1280w"
+              srcSet="/hero-fune-768.avif?v=2 768w, /hero-fune-1280.avif?v=2 1280w"
               sizes="(max-width: 640px) calc(100vw - 28px), 1120px"
             />
             <img
