@@ -26,7 +26,7 @@ const starterServers: Server[] = [
     players: 7,
     maxPlayers: 20,
     status: "online",
-    coverPosition: "12% 68%",
+    coverPosition: "10% 88%",
   },
   {
     id: 2,
@@ -38,7 +38,7 @@ const starterServers: Server[] = [
     players: 3,
     maxPlayers: 12,
     status: "online",
-    coverPosition: "52% 42%",
+    coverPosition: "66% 82%",
   },
   {
     id: 3,
@@ -50,7 +50,7 @@ const starterServers: Server[] = [
     players: 1,
     maxPlayers: 10,
     status: "online",
-    coverPosition: "88% 54%",
+    coverPosition: "88% 38%",
   },
 ];
 
@@ -125,30 +125,14 @@ export default function Home() {
       <header className="hero" id="top">
         <div className="hero-poster">
           <img
-            src="/hero-minecraft-v2.png"
-            alt="夜色方块世界中，玩家走向亮着灯和篝火的营地"
+            src="/hero-fune-v3.png"
+            alt="服呢海报：玩家在夜色方块世界中走向发出橙色问号信号的服务器探针"
           />
-          <div className="poster-shade" aria-hidden="true" />
-          <div className="poster-meta">
-            <span className="live-chip">
-              <span className="status-dot" aria-hidden="true" />
-              有人在线
-            </span>
-            <span className="seed-label">SEED: FUNE-0718</span>
-          </div>
-          <div className="hero-copy">
-            <p className="eyebrow">一个 Minecraft 服务器小广场</p>
-            <h1>
-              今晚，
-              <br />
-              <span>服呢？</span>
-            </h1>
-            <p className="tagline">找个服，一起玩。</p>
-          </div>
-          <div className="poster-stamp" aria-hidden="true">
-            <span>JOIN</span>
-            <strong>→</strong>
-          </div>
+          <h1 className="sr-only">服呢？找个服，一起玩。</h1>
+        </div>
+        <div className="poster-caption" aria-hidden="true">
+          <span>SERVER SIGNAL / 03</span>
+          <strong>世界正在回应。</strong>
         </div>
       </header>
 
@@ -223,7 +207,7 @@ export default function Home() {
             <article className="server-card" key={server.id}>
               <div className="server-cover">
                 <img
-                  src="/hero-minecraft-v2.png"
+                  src="/hero-fune-v3.png"
                   alt=""
                   style={{ objectPosition: server.coverPosition }}
                 />

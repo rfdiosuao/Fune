@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { headers } from "next/headers";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -12,10 +13,41 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: "服呢 — 找个服，一起玩",
-  description: "极简的 Minecraft 服务器房间广场。",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const requestHeaders = await headers();
+  const host =
+    requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
+  const protocol =
+    requestHeaders.get("x-forwarded-proto") ??
+    (host?.startsWith("localhost") ? "http" : "https");
+  const origin = host
+    ? `${protocol}://${host}`
+    : "https://fune-mc.bushy-koi-9345.chatgpt.site";
+  const posterUrl = `${origin}/hero-fune-v3.png`;
+
+  return {
+    title: "服呢 — 找个服，一起玩",
+    description: "极简的 Minecraft 服务器房间广场。",
+    openGraph: {
+      title: "服呢？",
+      description: "找个服，一起玩。",
+      images: [
+        {
+          url: posterUrl,
+          width: 1536,
+          height: 1024,
+          alt: "服呢服务器探针海报",
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: "服呢？",
+      description: "找个服，一起玩。",
+      images: [posterUrl],
+    },
+  };
+}
 
 export default function RootLayout({
   children,
