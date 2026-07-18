@@ -36,19 +36,21 @@ await rm(resolve(outputRoot, "assets/_vinext_fonts"), {
 const workerUrl = pathToFileURL(workerPath);
 workerUrl.searchParams.set("static-export", `${Date.now()}`);
 const { default: worker } = await import(workerUrl.href);
+const environment = {
+  ASSETS: {
+    fetch: async () => new Response("Not found", { status: 404 }),
+  },
+};
+const executionContext = {
+  waitUntil() {},
+  passThroughOnException() {},
+};
 const response = await worker.fetch(
   new Request("https://fune.heang.top/", {
     headers: { accept: "text/html" },
   }),
-  {
-    ASSETS: {
-      fetch: async () => new Response("Not found", { status: 404 }),
-    },
-  },
-  {
-    waitUntil() {},
-    passThroughOnException() {},
-  },
+  environment,
+  executionContext,
 );
 
 if (!response.ok) {
@@ -62,7 +64,22 @@ if (!html.includes("<title>Minecraft服务器列表与IP在线探针｜服呢</t
 
 await writeFile(resolve(outputRoot, "index.html"), html);
 
-const compressible = /\.(?:css|html|js|json|manifest|svg|txt|xml)$/i;
+const rscResponse = await worker.fetch(
+  new Request("https://fune.heang.top/.rsc", {
+    headers: { accept: "text/x-component", RSC: "1" },
+  }),
+  environment,
+  executionContext,
+);
+if (
+  !rscResponse.ok ||
+  !rscResponse.headers.get("content-type")?.startsWith("text/x-component")
+) {
+  throw new Error(`Static RSC render failed with status ${rscResponse.status}`);
+}
+await writeFile(resolve(outputRoot, ".rsc"), await rscResponse.text());
+
+const compressible = /\.(?:css|html|js|json|manifest|rsc|svg|txt|xml)$/i;
 
 async function precompress(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
