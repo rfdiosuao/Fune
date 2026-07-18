@@ -12,6 +12,7 @@ type Server = {
   players: number;
   maxPlayers: number;
   status: "online" | "checking";
+  coverPosition: string;
 };
 
 const starterServers: Server[] = [
@@ -25,6 +26,7 @@ const starterServers: Server[] = [
     players: 7,
     maxPlayers: 20,
     status: "online",
+    coverPosition: "12% 68%",
   },
   {
     id: 2,
@@ -36,6 +38,7 @@ const starterServers: Server[] = [
     players: 3,
     maxPlayers: 12,
     status: "online",
+    coverPosition: "52% 42%",
   },
   {
     id: 3,
@@ -47,6 +50,7 @@ const starterServers: Server[] = [
     players: 1,
     maxPlayers: 10,
     status: "online",
+    coverPosition: "88% 54%",
   },
 ];
 
@@ -75,6 +79,7 @@ export default function Home() {
       players: 0,
       maxPlayers: 0,
       status: "checking",
+      coverPosition: "68% 66%",
     };
 
     setServers((current) => [server, ...current]);
@@ -102,8 +107,10 @@ export default function Home() {
     <main className="site-shell">
       <nav className="topbar" aria-label="主导航">
         <a className="wordmark" href="#top" aria-label="服呢首页">
-          服呢
-          <span className="brand-dot">.</span>
+          <span className="logo-block" aria-hidden="true">
+            ?
+          </span>
+          <span>服呢</span>
         </a>
         <button
           className="publish-button"
@@ -116,13 +123,44 @@ export default function Home() {
       </nav>
 
       <header className="hero" id="top">
-        <p className="eyebrow">一个 Minecraft 服务器小广场</p>
-        <h1>服呢？</h1>
-        <p className="tagline">找个服，一起玩。</p>
+        <div className="hero-poster">
+          <img
+            src="/hero-voxel.png"
+            alt="夜色方块世界中，玩家走向亮着灯和篝火的营地"
+          />
+          <div className="poster-shade" aria-hidden="true" />
+          <div className="poster-meta">
+            <span className="live-chip">
+              <span className="status-dot" aria-hidden="true" />
+              有人在线
+            </span>
+            <span className="seed-label">SEED: FUNE-0718</span>
+          </div>
+          <div className="hero-copy">
+            <p className="eyebrow">一个 Minecraft 服务器小广场</p>
+            <h1>
+              今晚，
+              <br />
+              <span>服呢？</span>
+            </h1>
+            <p className="tagline">找个服，一起玩。</p>
+          </div>
+          <div className="poster-stamp" aria-hidden="true">
+            <span>JOIN</span>
+            <strong>→</strong>
+          </div>
+        </div>
       </header>
 
       {showForm && (
         <section className="publish-panel" aria-label="发布服务器">
+          <div className="form-heading">
+            <div>
+              <span>NEW WORLD</span>
+              <h2>把门打开</h2>
+            </div>
+            <p>不用登录，四样就够。</p>
+          </div>
           <form onSubmit={submitServer}>
             <label>
               <span>服务器 IP</span>
@@ -173,45 +211,59 @@ export default function Home() {
 
       <section className="server-section" aria-labelledby="server-title">
         <div className="section-heading">
-          <h2 id="server-title">现在有人</h2>
-          <span>{servers.length} 个房间</span>
+          <div>
+            <span className="section-kicker">LIVE WORLDS</span>
+            <h2 id="server-title">现在有人</h2>
+          </div>
+          <span className="room-count">{servers.length} 个房间</span>
         </div>
 
         <div className="server-list">
           {servers.map((server) => (
             <article className="server-card" key={server.id}>
-              <div className="status-line">
-                <span
-                  className={`status-dot ${
-                    server.status === "checking" ? "is-checking" : ""
-                  }`}
-                  aria-hidden="true"
+              <div className="server-cover">
+                <img
+                  src="/hero-voxel.png"
+                  alt=""
+                  style={{ objectPosition: server.coverPosition }}
                 />
-                <span>
-                  {server.status === "checking" ? "正在探测" : "在线"}
-                </span>
-                <strong>
+                <div className="cover-shade" aria-hidden="true" />
+                <div className="status-line">
+                  <span
+                    className={`status-dot ${
+                      server.status === "checking" ? "is-checking" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {server.status === "checking" ? "正在探测" : "在线"}
+                  </span>
+                </div>
+                <strong className="player-count">
                   {server.status === "checking"
-                    ? "—"
-                    : `${server.players} / ${server.maxPlayers} 人`}
+                    ? "…"
+                    : `${server.players}/${server.maxPlayers}`}
+                  <small>人</small>
                 </strong>
               </div>
 
-              <div className="address-row">
-                <code>{server.address}</code>
-                <button type="button" onClick={() => copyIp(server.address)}>
-                  {copiedIp === server.address ? "拿走了 ✓" : "复制 IP"}
-                </button>
-              </div>
+              <div className="server-body">
+                <div className="address-row">
+                  <code>{server.address}</code>
+                  <button type="button" onClick={() => copyIp(server.address)}>
+                    {copiedIp === server.address ? "IP 已进背包 ✓" : "复制 IP"}
+                  </button>
+                </div>
 
-              <p className="server-note">{server.note}</p>
+                <p className="server-note">{server.note}</p>
 
-              <div className="card-footer">
-                <span>{server.auth}</span>
-                <span>{server.version}</span>
-                <a href={server.packUrl} target="_blank" rel="noreferrer">
-                  整合包 <span aria-hidden="true">↗</span>
-                </a>
+                <div className="card-footer">
+                  <span>{server.auth}</span>
+                  <span>{server.version}</span>
+                  <a href={server.packUrl} target="_blank" rel="noreferrer">
+                    整合包 <span aria-hidden="true">↗</span>
+                  </a>
+                </div>
               </div>
             </article>
           ))}
