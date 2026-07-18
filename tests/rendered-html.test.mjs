@@ -32,11 +32,42 @@ test("服务器端渲染服呢首页", async () => {
 
   const html = await response.text();
   assert.match(html, /<html lang="zh-CN">/);
-  assert.match(html, /<title>服呢 — 找个服，一起玩<\/title>/);
+  assert.match(
+    html,
+    /<title>Minecraft服务器列表与IP在线探针｜服呢<\/title>/,
+  );
+  assert.match(html, /rel="canonical"/);
+  assert.match(html, /name="description"/);
+  assert.match(html, /name="robots" content="index, follow/);
+  assert.match(html, /property="og:site_name" content="服呢"/);
+  assert.match(html, /application\/ld\+json/);
+  assert.match(html, /WebApplication/);
   assert.match(html, />丢个服</);
   assert.match(html, />复制 IP</);
   assert.match(html, /连续离线 48 小时/);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape/);
+});
+
+test("提供搜索引擎抓取文件与品牌图标", async () => {
+  const robots = await readFile(new URL("../public/robots.txt", import.meta.url), "utf8");
+  const sitemap = await readFile(new URL("../public/sitemap.xml", import.meta.url), "utf8");
+  const manifest = await readFile(
+    new URL("../public/site.webmanifest", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(robots, /User-agent: \*/);
+  assert.match(robots, /Sitemap: https:\/\/fune-mc\./);
+  assert.match(sitemap, /<loc>https:\/\/fune-mc\.[^<]+<\/loc>/);
+  assert.match(sitemap, /<image:image>/);
+  assert.equal(JSON.parse(manifest).lang, "zh-CN");
+
+  for (const size of [32, 180, 192, 512]) {
+    const icon = await stat(
+      new URL(`../public/fune-icon-${size}.png`, import.meta.url),
+    );
+    assert.ok(icon.size > 0);
+  }
 });
 
 test("已移除临时骨架屏", async () => {

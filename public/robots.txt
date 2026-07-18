@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://fune-mc.bushy-koi-9345.chatgpt.site/sitemap.xml
+Host: fune-mc.bushy-koi-9345.chatgpt.site

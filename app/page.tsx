@@ -160,19 +160,24 @@ export default function Home() {
             />
             <img
               src="/hero-fune-share.jpg"
-              width={1536}
-              height={1024}
+              width={1280}
+              height={853}
               fetchPriority="high"
               decoding="async"
               alt="服呢海报：玩家在夜色方块世界中走向发出橙色问号信号的服务器探针"
             />
           </picture>
-          <h1 className="sr-only">服呢？找个服，一起玩。</h1>
+          <h1 className="sr-only">
+            服呢 Minecraft 服务器列表与 IP 在线探针
+          </h1>
         </div>
         <div className="poster-caption" aria-hidden="true">
           <span>SERVER SIGNAL / 03</span>
           <strong>世界正在回应。</strong>
         </div>
+        <p className="hero-intro">
+          不用登录，找到正在在线的 Minecraft 服务器，查看人数、版本和登录方式，复制 IP 就能一起玩。
+        </p>
       </header>
 
       {showForm && (
@@ -282,10 +287,17 @@ export default function Home() {
           </div>
           <span className="room-count">{servers.length} 个房间</span>
         </div>
+        <p className="section-description">
+          每个房间都带服务器 IP、整合包链接和在线探测结果。
+        </p>
 
         <div className="server-list">
           {servers.map((server) => (
-            <article className="server-card" key={server.id}>
+            <article
+              className="server-card"
+              key={server.id}
+              aria-label={`${server.address} Minecraft 服务器`}
+            >
               <div className="server-cover">
                 <img
                   src="/hero-fune-768.avif"
@@ -339,7 +351,10 @@ export default function Home() {
         </div>
       </section>
 
-      <footer>连续离线 48 小时，房间会自动消失。</footer>
+      <footer>
+        <p>连续离线 48 小时，房间会自动消失。</p>
+        <a href="/sitemap.xml">站点地图</a>
+      </footer>
     </main>
   );
 }

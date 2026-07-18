@@ -1,7 +1,12 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { headers } from "next/headers";
 import "./globals.css";
+
+const SITE_URL = "https://fune-mc.bushy-koi-9345.chatgpt.site";
+const SITE_NAME = "服呢";
+const SITE_TITLE = "Minecraft服务器列表与IP在线探针｜服呢";
+const SITE_DESCRIPTION =
+  "服呢是极简的 Minecraft 服务器列表与在线探针：免登录发布服务器 IP、整合包下载链接、游戏版本和正版或离线模式，快速查看在线人数；连续离线 48 小时自动下架。";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -13,41 +18,178 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export async function generateMetadata(): Promise<Metadata> {
-  const requestHeaders = await headers();
-  const host =
-    requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
-  const protocol =
-    requestHeaders.get("x-forwarded-proto") ??
-    (host?.startsWith("localhost") ? "http" : "https");
-  const origin = host
-    ? `${protocol}://${host}`
-    : "https://fune-mc.bushy-koi-9345.chatgpt.site";
-  const posterUrl = `${origin}/hero-fune-share.jpg`;
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  colorScheme: "light",
+  themeColor: "#efe8d8",
+};
 
-  return {
-    title: "服呢 — 找个服，一起玩",
-    description: "极简的 Minecraft 服务器房间广场。",
-    openGraph: {
-      title: "服呢？",
-      description: "找个服，一起玩。",
-      images: [
-        {
-          url: posterUrl,
-          width: 1280,
-          height: 853,
-          alt: "服呢服务器探针海报",
-        },
+export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: SITE_TITLE,
+    template: `%s｜${SITE_NAME}`,
+  },
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  category: "games",
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  referrer: "origin-when-cross-origin",
+  keywords: [
+    "Minecraft服务器",
+    "MC服务器",
+    "Minecraft服务器列表",
+    "Minecraft服务器IP",
+    "MC联机",
+    "Minecraft联机",
+    "整合包服务器",
+    "Minecraft服务器人数",
+    "Minecraft服务器探针",
+    "离线服务器",
+    "正版服务器",
+    "服呢",
+  ],
+  alternates: {
+    canonical: "/",
+    languages: {
+      "zh-CN": "/",
+    },
+  },
+  formatDetection: {
+    address: false,
+    email: false,
+    telephone: false,
+  },
+  manifest: "/site.webmanifest",
+  icons: {
+    icon: [
+      { url: "/fune-icon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/fune-icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [
+      { url: "/fune-icon-180.png", sizes: "180x180", type: "image/png" },
+    ],
+    shortcut: "/fune-icon-32.png",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    nocache: false,
+    googleBot: {
+      index: true,
+      follow: true,
+      noimageindex: false,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  openGraph: {
+    type: "website",
+    locale: "zh_CN",
+    url: "/",
+    siteName: SITE_NAME,
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: "/hero-fune-share.jpg",
+        width: 1280,
+        height: 853,
+        type: "image/jpeg",
+        alt: "服呢 Minecraft 服务器列表与 IP 在线探针",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ["/hero-fune-share.jpg"],
+  },
+  appleWebApp: {
+    capable: true,
+    title: SITE_NAME,
+    statusBarStyle: "default",
+  },
+};
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": `${SITE_URL}/#organization`,
+      name: SITE_NAME,
+      alternateName: "服呢 Minecraft服务器探针",
+      url: SITE_URL,
+      logo: {
+        "@type": "ImageObject",
+        url: `${SITE_URL}/fune-icon-512.png`,
+        width: 512,
+        height: 512,
+      },
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      url: SITE_URL,
+      name: SITE_NAME,
+      alternateName: "服呢 MC服务器列表",
+      description: SITE_DESCRIPTION,
+      inLanguage: "zh-CN",
+      publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+    {
+      "@type": "WebPage",
+      "@id": `${SITE_URL}/#webpage`,
+      url: SITE_URL,
+      name: SITE_TITLE,
+      description: SITE_DESCRIPTION,
+      inLanguage: "zh-CN",
+      isPartOf: { "@id": `${SITE_URL}/#website` },
+      about: {
+        "@type": "VideoGame",
+        name: "Minecraft",
+      },
+      primaryImageOfPage: {
+        "@type": "ImageObject",
+        url: `${SITE_URL}/hero-fune-share.jpg`,
+        width: 1280,
+        height: 853,
+      },
+    },
+    {
+      "@type": "WebApplication",
+      "@id": `${SITE_URL}/#app`,
+      name: SITE_NAME,
+      url: SITE_URL,
+      description: SITE_DESCRIPTION,
+      applicationCategory: "UtilitiesApplication",
+      operatingSystem: "Any",
+      browserRequirements: "Requires JavaScript and HTML5",
+      inLanguage: "zh-CN",
+      isAccessibleForFree: true,
+      mainEntityOfPage: { "@id": `${SITE_URL}/#webpage` },
+      provider: { "@id": `${SITE_URL}/#organization` },
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "CNY",
+      },
+      featureList: [
+        "免登录发布 Minecraft 服务器 IP",
+        "展示在线状态与玩家人数",
+        "标注游戏版本和登录方式",
+        "提供整合包下载链接",
+        "连续离线 48 小时自动下架",
       ],
     },
-    twitter: {
-      card: "summary_large_image",
-      title: "服呢？",
-      description: "找个服，一起玩。",
-      images: [posterUrl],
-    },
-  };
-}
+  ],
+};
 
 export default function RootLayout({
   children,
@@ -60,6 +202,12 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
         {children}
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
+          }}
+        />
       </body>
     </html>
   );
