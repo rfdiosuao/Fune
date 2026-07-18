@@ -126,6 +126,11 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /aria-modal="true"/);
   assert.match(page, /closeOnEscape/);
   assert.match(page, /select name="version"/);
+  assert.match(page, /26\.2（最新正式版）/);
+  assert.match(page, /select name="loader"/);
+  assert.match(page, /NeoForge/);
+  assert.match(page, /name="packMode"/);
+  assert.match(page, /无需整合包/);
   assert.match(page, />自动探测</);
   assert.match(page, /fetch\("\/api\/servers"/);
   assert.match(page, /server\.coverUrl/);

@@ -54,6 +54,8 @@ class PublishTests(unittest.TestCase):
         self.payload = {
             "address": "mc.example.com",
             "packUrl": "https://example.com/modpack.zip",
+            "packMode": "required",
+            "loader": "fabric",
             "auth": "online",
             "note": "今晚一起开荒",
             "version": "auto",
@@ -90,8 +92,35 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(server["players"], 7)
         self.assertEqual(server["maxPlayers"], 20)
         self.assertEqual(server["version"], "1.21.1")
+        self.assertEqual(server["packMode"], "required")
+        self.assertEqual(server["loader"], "fabric")
         ping.assert_called_once_with("mc.example.com", 25565, ["1.1.1.1"])
         queue_put.assert_called_once_with(server["id"])
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(fune_api, "resolve_public_addresses", return_value=["1.1.1.1"])
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={"players": 2, "maxPlayers": 12, "version": "26.2"},
+    )
+    def test_vanilla_server_can_skip_modpack(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        self.payload.update(
+            {
+                "packUrl": "",
+                "packMode": "none",
+                "loader": "vanilla",
+                "version": "26.2",
+            }
+        )
+        server = fune_api.create_server(self.payload, "198.51.100.5")
+        self.assertEqual(server["packUrl"], "")
+        self.assertEqual(server["packMode"], "none")
+        self.assertEqual(server["loader"], "vanilla")
+        self.assertEqual(server["version"], "26.2")
 
 
 class PromptTests(unittest.TestCase):

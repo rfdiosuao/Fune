@@ -6,6 +6,16 @@ type Server = {
   id: string;
   address: string;
   packUrl: string;
+  packMode?: "none" | "required" | "optional";
+  loader?:
+    | "unknown"
+    | "vanilla"
+    | "paper"
+    | "fabric"
+    | "forge"
+    | "neoforge"
+    | "quilt"
+    | "hybrid";
   auth: "正版" | "离线";
   note: string;
   version: string;
@@ -16,6 +26,31 @@ type Server = {
   coverStatus: "queued" | "generating" | "ready" | "failed";
 };
 
+type PackMode = "none" | "required" | "optional";
+
+const LOADER_LABELS: Record<NonNullable<Server["loader"]>, string> = {
+  unknown: "类型未标",
+  vanilla: "原版",
+  paper: "插件端",
+  fabric: "Fabric",
+  forge: "Forge",
+  neoforge: "NeoForge",
+  quilt: "Quilt",
+  hybrid: "混合端",
+};
+
+function packLinkLabel(server: Server) {
+  if (server.packMode === "optional") return "可选客户端包";
+  try {
+    const host = new URL(server.packUrl).hostname;
+    if (host.endsWith("modrinth.com")) return "Modrinth 整合包";
+    if (host.endsWith("curseforge.com")) return "CurseForge 整合包";
+  } catch {
+    // The API validates new URLs; keep old records readable.
+  }
+  return "必装客户端包";
+}
+
 export default function Home() {
   const [servers, setServers] = useState<Server[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -24,6 +59,7 @@ export default function Home() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
+  const [packMode, setPackMode] = useState<PackMode>("required");
   const modalRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -103,6 +139,8 @@ export default function Home() {
         body: JSON.stringify({
           address: String(form.get("address")),
           packUrl: String(form.get("packUrl")),
+          packMode: String(form.get("packMode") ?? "required"),
+          loader: String(form.get("loader") ?? "unknown"),
           auth: form.get("auth") === "offline" ? "offline" : "online",
           note: String(form.get("note")),
           version: String(form.get("version") ?? "auto"),
@@ -121,6 +159,7 @@ export default function Home() {
         ...current.filter((item) => item.id !== data.server!.id),
       ]);
       setShowForm(false);
+      setPackMode("required");
       formElement.reset();
     } catch (error) {
       setSubmitError(
@@ -207,7 +246,7 @@ export default function Home() {
                 <span>NEW WORLD</span>
                 <h2 id="publish-title">把门打开</h2>
               </div>
-              <p>不用登录，五样就够。</p>
+              <p>不用登录，填完就丢。</p>
             </div>
             <form onSubmit={submitServer}>
               <label>
@@ -221,20 +260,21 @@ export default function Home() {
                 />
               </label>
               <label>
-                <span>整合包链接</span>
-                <input
-                  name="packUrl"
-                  type="url"
-                  placeholder="https://..."
-                  autoComplete="off"
-                  inputMode="url"
-                  required
-                />
-              </label>
-              <label>
                 <span>游戏版本</span>
                 <select name="version" defaultValue="auto" required>
                   <option value="auto">自动探测</option>
+                  <optgroup label="新版年号">
+                    <option value="26.2">26.2（最新正式版）</option>
+                    <option value="26.1.2">26.1.2</option>
+                    <option value="26.1.1">26.1.1</option>
+                    <option value="26.1">26.1</option>
+                  </optgroup>
+                  <optgroup label="常用旧版">
+                    <option value="1.21.11">1.21.11</option>
+                    <option value="1.21.10">1.21.10</option>
+                    <option value="1.21.9">1.21.9</option>
+                    <option value="1.21.8">1.21.8</option>
+                    <option value="1.21.4">1.21.4</option>
                   <option value="1.21.1">1.21.1</option>
                   <option value="1.20.6">1.20.6</option>
                   <option value="1.20.1">1.20.1</option>
@@ -242,7 +282,52 @@ export default function Home() {
                   <option value="1.18.2">1.18.2</option>
                   <option value="1.16.5">1.16.5</option>
                   <option value="1.12.2">1.12.2</option>
+                  </optgroup>
                 </select>
+              </label>
+              <label>
+                <span>服务端类型</span>
+                <select name="loader" defaultValue="unknown" required>
+                  <option value="unknown">不清楚</option>
+                  <option value="vanilla">原版</option>
+                  <option value="paper">插件端（Paper / Spigot / Purpur）</option>
+                  <option value="fabric">Fabric</option>
+                  <option value="forge">Forge</option>
+                  <option value="neoforge">NeoForge</option>
+                  <option value="quilt">Quilt</option>
+                  <option value="hybrid">混合端 / 其他</option>
+                </select>
+              </label>
+              <label>
+                <span>客户端要求</span>
+                <select
+                  name="packMode"
+                  value={packMode}
+                  onChange={(event) =>
+                    setPackMode(event.target.value as PackMode)
+                  }
+                  required
+                >
+                  <option value="required">必须安装整合包</option>
+                  <option value="optional">整合包可选</option>
+                  <option value="none">无需整合包</option>
+                </select>
+              </label>
+              <label className="pack-link-field">
+                <span>客户端整合包链接</span>
+                <input
+                  name="packUrl"
+                  type="url"
+                  placeholder={
+                    packMode === "none"
+                      ? "无需填写"
+                      : "Modrinth、CurseForge 或下载链接"
+                  }
+                  autoComplete="off"
+                  inputMode="url"
+                  required={packMode !== "none"}
+                  disabled={packMode === "none"}
+                />
               </label>
               <fieldset>
                 <legend>登录方式</legend>
@@ -384,9 +469,14 @@ export default function Home() {
                 <div className="card-footer">
                   <span>{server.auth}</span>
                   <span>{server.version}</span>
-                  <a href={server.packUrl} target="_blank" rel="noreferrer">
-                    整合包 <span aria-hidden="true">↗</span>
-                  </a>
+                  <span>{LOADER_LABELS[server.loader ?? "unknown"]}</span>
+                  {server.packMode === "none" || !server.packUrl ? (
+                    <span className="pack-free">无需整合包</span>
+                  ) : (
+                    <a href={server.packUrl} target="_blank" rel="noreferrer">
+                      {packLinkLabel(server)} <span aria-hidden="true">↗</span>
+                    </a>
+                  )}
                 </div>
               </div>
             </article>

@@ -42,6 +42,15 @@ MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_DAILY_COVERS = int(os.environ.get("FUNE_MAX_DAILY_COVERS", "60"))
 ALLOWED_VERSIONS = {
     "auto",
+    "26.2",
+    "26.1.2",
+    "26.1.1",
+    "26.1",
+    "1.21.11",
+    "1.21.10",
+    "1.21.9",
+    "1.21.8",
+    "1.21.4",
     "1.21.1",
     "1.20.6",
     "1.20.1",
@@ -50,6 +59,17 @@ ALLOWED_VERSIONS = {
     "1.16.5",
     "1.12.2",
 }
+ALLOWED_LOADERS = {
+    "unknown",
+    "vanilla",
+    "paper",
+    "fabric",
+    "forge",
+    "neoforge",
+    "quilt",
+    "hybrid",
+}
+ALLOWED_PACK_MODES = {"none", "required", "optional"}
 
 logging.basicConfig(
     level=os.environ.get("FUNE_LOG_LEVEL", "INFO"),
@@ -100,6 +120,8 @@ def init_storage() -> None:
                 host TEXT NOT NULL,
                 port INTEGER NOT NULL,
                 pack_url TEXT NOT NULL,
+                pack_mode TEXT NOT NULL DEFAULT 'required',
+                loader TEXT NOT NULL DEFAULT 'unknown',
                 auth TEXT NOT NULL CHECK (auth IN ('online', 'offline')),
                 note TEXT NOT NULL,
                 version TEXT NOT NULL,
@@ -115,6 +137,18 @@ def init_storage() -> None:
             )
             """
         )
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(servers)").fetchall()
+        }
+        if "pack_mode" not in columns:
+            connection.execute(
+                "ALTER TABLE servers ADD COLUMN pack_mode TEXT NOT NULL DEFAULT 'required'"
+            )
+        if "loader" not in columns:
+            connection.execute(
+                "ALTER TABLE servers ADD COLUMN loader TEXT NOT NULL DEFAULT 'unknown'"
+            )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_servers_created ON servers(created_at DESC)"
         )
@@ -239,6 +273,8 @@ def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
         "id": row["id"],
         "address": row["address"],
         "packUrl": row["pack_url"],
+        "packMode": row["pack_mode"],
+        "loader": row["loader"],
         "auth": "正版" if row["auth"] == "online" else "离线",
         "note": row["note"],
         "version": row["version"],
@@ -577,7 +613,17 @@ def scheduler() -> None:
 def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     check_rate_limit(client)
     host, port, address = parse_address(str(payload.get("address", "")))
-    pack_url = validate_pack_url(str(payload.get("packUrl", "")))
+    pack_mode = str(payload.get("packMode", "required"))
+    if pack_mode not in ALLOWED_PACK_MODES:
+        raise ValidationError("整合包要求不正确。")
+    pack_url = (
+        ""
+        if pack_mode == "none"
+        else validate_pack_url(str(payload.get("packUrl", "")))
+    )
+    loader = str(payload.get("loader", "unknown"))
+    if loader not in ALLOWED_LOADERS:
+        raise ValidationError("服务端类型不正确。")
     note = validate_note(str(payload.get("note", "")))
     auth = str(payload.get("auth", "online"))
     if auth not in {"online", "offline"}:
@@ -631,10 +677,10 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
             connection.execute(
                 """
                 INSERT INTO servers (
-                    id, address, host, port, pack_url, auth, note, version,
-                    version_auto, players, max_players, status, cover_status,
-                    last_online_at, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?, ?)
+                    id, address, host, port, pack_url, pack_mode, loader, auth,
+                    note, version, version_auto, players, max_players, status,
+                    cover_status, last_online_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?, ?)
                 """,
                 (
                     server_id,
@@ -642,6 +688,8 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                     host,
                     port,
                     pack_url,
+                    pack_mode,
+                    loader,
                     auth,
                     note,
                     version,

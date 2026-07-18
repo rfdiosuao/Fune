@@ -381,7 +381,8 @@ select:focus-visible {
   accent-color: var(--orange);
 }
 
-.note-field {
+.note-field,
+.pack-link-field {
   grid-column: 1 / -1;
 }
 
@@ -664,6 +665,12 @@ select:focus-visible {
   background: #ece3d2;
   padding: 6px 8px;
   font-weight: 700;
+}
+
+.card-footer > .pack-free {
+  margin-left: auto;
+  background: color-mix(in srgb, var(--green) 24%, var(--card));
+  color: var(--ink);
 }
 
 .card-footer a {
