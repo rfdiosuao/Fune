@@ -125,7 +125,7 @@ export default function Home() {
       <header className="hero" id="top">
         <div className="hero-poster">
           <img
-            src="/hero-voxel.png"
+            src="/hero-minecraft-v2.png"
             alt="夜色方块世界中，玩家走向亮着灯和篝火的营地"
           />
           <div className="poster-shade" aria-hidden="true" />
@@ -223,7 +223,7 @@ export default function Home() {
             <article className="server-card" key={server.id}>
               <div className="server-cover">
                 <img
-                  src="/hero-voxel.png"
+                  src="/hero-minecraft-v2.png"
                   alt=""
                   style={{ objectPosition: server.coverPosition }}
                 />
