@@ -93,13 +93,14 @@ export default function Home() {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const id = Date.now();
+    const selectedVersion = String(form.get("version") ?? "auto");
     const server: Server = {
       id,
       address: String(form.get("address")),
       packUrl: String(form.get("packUrl")),
       auth: form.get("auth") === "offline" ? "离线" : "正版",
       note: String(form.get("note")),
-      version: "探测中",
+      version: selectedVersion === "auto" ? "探测中" : selectedVersion,
       players: 0,
       maxPlayers: 0,
       status: "checking",
@@ -117,7 +118,7 @@ export default function Home() {
             ? {
                 ...item,
                 status: "online",
-                version: "1.20.1",
+                version: item.version === "探测中" ? "1.20.1" : item.version,
                 players: 1,
                 maxPlayers: 20,
               }
@@ -202,7 +203,7 @@ export default function Home() {
                 <span>NEW WORLD</span>
                 <h2 id="publish-title">把门打开</h2>
               </div>
-              <p>不用登录，四样就够。</p>
+              <p>不用登录，五样就够。</p>
             </div>
             <form onSubmit={submitServer}>
               <label>
@@ -225,6 +226,19 @@ export default function Home() {
                   inputMode="url"
                   required
                 />
+              </label>
+              <label>
+                <span>游戏版本</span>
+                <select name="version" defaultValue="auto" required>
+                  <option value="auto">自动探测</option>
+                  <option value="1.21.1">1.21.1</option>
+                  <option value="1.20.6">1.20.6</option>
+                  <option value="1.20.1">1.20.1</option>
+                  <option value="1.19.2">1.19.2</option>
+                  <option value="1.18.2">1.18.2</option>
+                  <option value="1.16.5">1.16.5</option>
+                  <option value="1.12.2">1.12.2</option>
+                </select>
               </label>
               <fieldset>
                 <legend>登录方式</legend>

@@ -57,6 +57,8 @@ test("发布入口使用弹窗与轻量海报", async () => {
   assert.match(page, /role="dialog"/);
   assert.match(page, /aria-modal="true"/);
   assert.match(page, /closeOnEscape/);
+  assert.match(page, /select name="version"/);
+  assert.match(page, />自动探测</);
   assert.match(page, /hero-fune-768\.avif/);
   assert.ok(desktopPoster.size < 150_000);
   assert.ok(mobilePoster.size < 80_000);
