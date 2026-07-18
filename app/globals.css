@@ -517,6 +517,27 @@ select:focus-visible {
   transform: scale(1.045);
 }
 
+.server-cover > img.server-icon {
+  position: absolute;
+  bottom: 12px;
+  left: 13px;
+  z-index: 2;
+  width: 58px;
+  height: 58px;
+  border: 2px solid var(--ink);
+  border-radius: 7px;
+  background: var(--cream);
+  box-shadow: 4px 4px 0 var(--ink);
+  image-rendering: pixelated;
+  object-fit: cover;
+  transform: rotate(-2deg);
+  transition: transform 160ms ease;
+}
+
+.server-card:hover .server-cover > img.server-icon {
+  transform: translateY(-2px) rotate(0deg);
+}
+
 .cover-shade {
   position: absolute;
   inset: 0;

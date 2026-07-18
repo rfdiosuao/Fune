@@ -1,9 +1,19 @@
+import base64
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest import mock
 
 import fune_api
+from PIL import Image
+
+
+def make_server_icon(size=(64, 64)):
+    output = BytesIO()
+    Image.new("RGBA", size, (245, 130, 49, 255)).save(output, "PNG")
+    encoded = base64.b64encode(output.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
 
 
 class AddressTests(unittest.TestCase):
@@ -40,6 +50,39 @@ class ProbeTests(unittest.TestCase):
             ),
             {"players": 7, "maxPlayers": 20, "version": "1.21.1"},
         )
+
+    def test_status_accepts_standard_server_icon(self):
+        favicon = make_server_icon()
+        result = fune_api._validate_status_payload(
+            {
+                "description": {"text": "A server"},
+                "players": {"online": 1, "max": 8},
+                "version": {"name": "26.2", "protocol": 772},
+                "favicon": favicon,
+            }
+        )
+        self.assertEqual(result["favicon"], favicon)
+
+
+class IconTests(unittest.TestCase):
+    def test_server_icon_is_validated_and_reencoded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(fune_api, "COVER_DIR", Path(directory)):
+                fune_api.store_server_icon("room123", make_server_icon())
+                icon_path = Path(directory) / "room123-icon.webp"
+                self.assertTrue(icon_path.is_file())
+                with Image.open(icon_path) as icon:
+                    self.assertEqual(icon.format, "WEBP")
+                    self.assertEqual(icon.size, (64, 64))
+                first_mtime = icon_path.stat().st_mtime_ns
+                fune_api.store_server_icon("room123", make_server_icon())
+                self.assertEqual(icon_path.stat().st_mtime_ns, first_mtime)
+
+    def test_wrong_icon_dimensions_are_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(fune_api, "COVER_DIR", Path(directory)):
+                fune_api.store_server_icon("room123", make_server_icon((128, 128)))
+                self.assertFalse((Path(directory) / "room123-icon.webp").exists())
 
 
 class PublishTests(unittest.TestCase):

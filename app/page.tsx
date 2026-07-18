@@ -23,6 +23,7 @@ type Server = {
   maxPlayers: number;
   status: "online" | "offline" | "checking";
   coverUrl: string | null;
+  iconUrl?: string | null;
   coverStatus: "queued" | "generating" | "ready" | "failed";
 };
 
@@ -419,6 +420,17 @@ export default function Home() {
                   }
                 />
                 <div className="cover-shade" aria-hidden="true" />
+                {server.iconUrl && (
+                  <img
+                    className="server-icon"
+                    src={server.iconUrl}
+                    width={64}
+                    height={64}
+                    loading="lazy"
+                    decoding="async"
+                    alt={`${server.address} 的服务器图标`}
+                  />
+                )}
                 {(server.coverStatus === "queued" ||
                   server.coverStatus === "generating") && (
                   <span className="cover-progress">封面生成中</span>

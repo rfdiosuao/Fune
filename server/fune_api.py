@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import ipaddress
 import json
 import logging
@@ -19,6 +20,7 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -39,6 +41,7 @@ PROBE_INTERVAL_SECONDS = int(os.environ.get("FUNE_PROBE_INTERVAL", "90"))
 OFFLINE_TTL_HOURS = 48
 MAX_BODY_BYTES = 16_384
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
+MAX_ICON_BYTES = 128 * 1024
 MAX_DAILY_COVERS = int(os.environ.get("FUNE_MAX_DAILY_COVERS", "60"))
 ALLOWED_VERSIONS = {
     "auto",
@@ -269,6 +272,15 @@ def check_rate_limit(client: str) -> None:
 def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
     cover_ready = row["cover_status"] == "ready"
     cover_path = COVER_DIR / f"{row['id']}.webp"
+    icon_path = COVER_DIR / f"{row['id']}-icon.webp"
+    icon_url = None
+    try:
+        if icon_path.is_file():
+            icon_url = (
+                f"/covers/{row['id']}-icon.webp?v={icon_path.stat().st_mtime_ns}"
+            )
+    except OSError:
+        pass
     return {
         "id": row["id"],
         "address": row["address"],
@@ -285,6 +297,7 @@ def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
         "coverUrl": f"/covers/{row['id']}.webp"
         if cover_ready and cover_path.is_file()
         else None,
+        "iconUrl": icon_url,
     }
 
 
@@ -366,11 +379,65 @@ def _validate_status_payload(payload: object) -> dict[str, object]:
     if not isinstance(version_name, str) or not version_name.strip():
         raise ValueError("invalid Minecraft version name")
 
-    return {
+    result: dict[str, object] = {
         "players": online,
         "maxPlayers": maximum,
         "version": version_name.strip()[:64],
     }
+    favicon = payload.get("favicon")
+    if (
+        isinstance(favicon, str)
+        and favicon.startswith("data:image/png;base64,")
+        and len(favicon) <= MAX_ICON_BYTES * 2
+    ):
+        result["favicon"] = favicon
+    return result
+
+
+def store_server_icon(server_id: str, favicon: object) -> None:
+    """Validate and atomically store the untrusted icon from a status response."""
+    final_path = COVER_DIR / f"{server_id}-icon.webp"
+    if favicon is None:
+        try:
+            final_path.unlink(missing_ok=True)
+        except OSError:
+            LOGGER.info("could not remove stale server icon id=%s", server_id)
+        return
+    if not isinstance(favicon, str) or not favicon.startswith(
+        "data:image/png;base64,"
+    ):
+        return
+
+    temporary_path = COVER_DIR / f".{server_id}-icon-{uuid.uuid4().hex}.webp"
+    try:
+        encoded = favicon.removeprefix("data:image/png;base64,")
+        icon_bytes = base64.b64decode(encoded, validate=True)
+        if not icon_bytes or len(icon_bytes) > MAX_ICON_BYTES:
+            raise ValueError("server icon is too large")
+        with Image.open(BytesIO(icon_bytes)) as source:
+            if source.format != "PNG" or source.size != (64, 64):
+                raise ValueError("server icon must be a 64x64 PNG")
+            source.load()
+            source.convert("RGBA").save(
+                temporary_path, "WEBP", lossless=True, method=4
+            )
+        if final_path.is_file() and final_path.read_bytes() == temporary_path.read_bytes():
+            temporary_path.unlink()
+            return
+        os.replace(temporary_path, final_path)
+        os.chmod(final_path, 0o644)
+    except (
+        OSError,
+        ValueError,
+        SyntaxError,
+        binascii.Error,
+        UnidentifiedImageError,
+    ):
+        try:
+            temporary_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        LOGGER.info("ignored invalid server icon id=%s", server_id)
 
 
 def ping_minecraft(
@@ -424,6 +491,7 @@ def probe_and_store(server_id: str) -> None:
         now = iso_now()
         try:
             result = ping_minecraft(row["host"], row["port"])
+            store_server_icon(server_id, result.get("favicon"))
             reported_version = result["version"] if row["version_auto"] else row["version"]
             with connect_db() as connection:
                 connection.execute(
@@ -533,8 +601,6 @@ def generate_cover(server_id: str) -> None:
 
         temporary_path = COVER_DIR / f".{server_id}-{uuid.uuid4().hex}.webp"
         final_path = COVER_DIR / f"{server_id}.webp"
-        from io import BytesIO
-
         with Image.open(BytesIO(image_bytes)) as source:
             cover = ImageOps.fit(
                 source.convert("RGB"),
@@ -589,10 +655,11 @@ def remove_expired_servers() -> None:
             "DELETE FROM servers WHERE id = ?", [(row["id"],) for row in expired]
         )
     for row in expired:
-        try:
-            (COVER_DIR / f"{row['id']}.webp").unlink(missing_ok=True)
-        except OSError:
-            LOGGER.warning("could not remove expired cover id=%s", row["id"])
+        for suffix in (".webp", "-icon.webp"):
+            try:
+                (COVER_DIR / f"{row['id']}{suffix}").unlink(missing_ok=True)
+            except OSError:
+                LOGGER.warning("could not remove expired asset id=%s", row["id"])
     if expired:
         LOGGER.info("removed %s expired servers", len(expired))
 
@@ -705,6 +772,7 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     except sqlite3.IntegrityError as error:
         raise ValidationError("这个服务器已经在这里了。") from error
 
+    store_server_icon(server_id, probe_result.get("favicon"))
     if cover_status == "queued":
         COVER_QUEUE.put(server_id)
     row = get_server(server_id)

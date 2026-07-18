@@ -134,6 +134,8 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, />自动探测</);
   assert.match(page, /fetch\("\/api\/servers"/);
   assert.match(page, /server\.coverUrl/);
+  assert.match(page, /server\.iconUrl/);
+  assert.match(page, /className="server-icon"/);
   assert.match(page, /封面生成中/);
   assert.match(page, /hero-fune-share\.jpg\?v=3/);
   assert.doesNotMatch(page, /hero-fune-\d+\.avif/);
