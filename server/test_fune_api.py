@@ -30,6 +30,11 @@ class PromptTests(unittest.TestCase):
         self.assertIn("no text", prompt)
         self.assertIn("offline-mode friendly", prompt)
 
+    def test_auto_version_becomes_a_visual_label(self):
+        prompt = fune_api.build_cover_prompt("轻量生存", "探测中", "online")
+        self.assertIn("auto-detected version", prompt)
+        self.assertNotIn("探测中", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
