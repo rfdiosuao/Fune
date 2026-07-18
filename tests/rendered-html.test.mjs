@@ -135,6 +135,12 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /aiEnhanced/);
   assert.match(page, /fetch\("\/api\/probe"/);
   assert.match(page, /probeFeedback/);
+  assert.match(page, /className="probe-summary"/);
+  assert.match(page, /PROBE 2\.0/);
+  assert.match(page, /近 24 小时在线/);
+  assert.match(page, /协议编号/);
+  assert.match(page, /SRV 自动寻址/);
+  assert.match(page, /只读取服务器主动公开的信息，不模拟玩家登录/);
   assert.match(page, />自动探测</);
   assert.match(page, /fetch\("\/api\/servers"/);
   assert.match(page, /server\.coverUrl/);

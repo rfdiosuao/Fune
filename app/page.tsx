@@ -21,6 +21,18 @@ type Server = {
   version: string;
   players: number;
   maxPlayers: number;
+  protocol?: number | null;
+  latencyMs?: number | null;
+  averageLatencyMs?: number | null;
+  availability24h?: number | null;
+  sampleCount?: number;
+  loaderConfidence?: "confirmed" | "detected" | "declared" | "unknown";
+  declaredLoader?: Loader;
+  detectedLoader?: Loader;
+  modCount?: number | null;
+  srvUsed?: boolean;
+  probeTarget?: string | null;
+  lastOnlineAt?: string | null;
   status: "online" | "offline" | "checking";
   coverUrl: string | null;
   iconUrl?: string | null;
@@ -35,6 +47,12 @@ type ProbeSuggestion = {
   version: string;
   reportedVersion: string;
   loader: Loader;
+  loaderConfidence: "confirmed" | "detected" | "unknown";
+  modCount: number | null;
+  protocol: number | null;
+  latencyMs: number | null;
+  srvUsed: boolean;
+  probeTarget: string | null;
   motd: string;
   note: string;
   players: number;
@@ -53,6 +71,30 @@ const LOADER_LABELS: Record<NonNullable<Server["loader"]>, string> = {
   quilt: "Quilt",
   hybrid: "混合端",
 };
+
+const CONFIDENCE_LABELS = {
+  confirmed: "已确认",
+  detected: "已识别",
+  declared: "服主填写",
+  unknown: "待确认",
+} as const;
+
+function formatLastOnline(value?: string | null) {
+  if (!value) return "还没有记录";
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return value;
+  const minutes = Math.max(0, Math.round((Date.now() - timestamp) / 60_000));
+  if (minutes < 2) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} 小时前`;
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(timestamp);
+}
 
 function packLinkLabel(server: Server) {
   if (server.packMode === "optional") return "可选客户端包";
@@ -80,7 +122,9 @@ export default function Home() {
     kind: "success" | "error";
     text: string;
   } | null>(null);
+  const [selectedServer, setSelectedServer] = useState<Server | null>(null);
   const modalRef = useRef<HTMLElement>(null);
+  const detailsRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -136,6 +180,27 @@ export default function Home() {
       previousFocus?.focus();
     };
   }, [showForm]);
+
+  useEffect(() => {
+    if (!selectedServer) return;
+
+    const previousFocus = document.activeElement as HTMLElement | null;
+    document.body.classList.add("modal-open");
+    window.requestAnimationFrame(() =>
+      detailsRef.current?.querySelector<HTMLButtonElement>(".modal-close")?.focus(),
+    );
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setSelectedServer(null);
+    }
+
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.classList.remove("modal-open");
+      document.removeEventListener("keydown", closeOnEscape);
+      previousFocus?.focus();
+    };
+  }, [selectedServer]);
 
   function copyIp(address: string) {
     navigator.clipboard.writeText(address);
@@ -202,6 +267,8 @@ export default function Home() {
       setProbeFeedback({
         kind: "success",
         text: `探到了 · ${data.probe.reportedVersion} · ${loaderLabel} · ${data.probe.players}/${data.probe.maxPlayers} 人${
+          data.probe.latencyMs ? ` · ${data.probe.latencyMs}ms` : ""
+        }${data.probe.srvUsed ? " · SRV 自动寻址" : ""}${
           data.probe.hasIcon ? " · 带图标" : ""
         }，${
           data.probe.aiEnhanced ? "AI 已整理宣传语" : "已带入服务器宣传语"
@@ -490,6 +557,109 @@ export default function Home() {
         </div>
       )}
 
+      {selectedServer && (
+        <div
+          className="modal-backdrop probe-detail-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedServer(null);
+          }}
+        >
+          <section
+            className="probe-detail-panel"
+            ref={detailsRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="probe-detail-title"
+          >
+            <button
+              className="modal-close"
+              type="button"
+              aria-label="关闭探针详情"
+              onClick={() => setSelectedServer(null)}
+            >
+              ×
+            </button>
+            <div className="probe-detail-heading">
+              <span>PROBE 2.0</span>
+              <h2 id="probe-detail-title">世界回声</h2>
+              <code>{selectedServer.address}</code>
+            </div>
+            <div className="probe-detail-hero">
+              <div>
+                <strong>
+                  {selectedServer.status === "online"
+                    ? `${selectedServer.latencyMs ?? "—"}ms`
+                    : "离线"}
+                </strong>
+                <span>当前延迟</span>
+              </div>
+              <div>
+                <strong>
+                  {selectedServer.availability24h == null
+                    ? "—"
+                    : `${selectedServer.availability24h}%`}
+                </strong>
+                <span>近 24 小时在线</span>
+              </div>
+            </div>
+            <dl className="probe-detail-grid">
+              <div>
+                <dt>平均延迟</dt>
+                <dd>
+                  {selectedServer.averageLatencyMs == null
+                    ? "等待样本"
+                    : `${selectedServer.averageLatencyMs}ms`}
+                </dd>
+              </div>
+              <div>
+                <dt>协议编号</dt>
+                <dd>{selectedServer.protocol ?? "未公开"}</dd>
+              </div>
+              <div>
+                <dt>游戏版本</dt>
+                <dd>{selectedServer.version}</dd>
+              </div>
+              <div>
+                <dt>服务端类型</dt>
+                <dd>
+                  {LOADER_LABELS[selectedServer.loader ?? "unknown"]} · {" "}
+                  {CONFIDENCE_LABELS[
+                    selectedServer.loaderConfidence ?? "unknown"
+                  ]}
+                </dd>
+              </div>
+              <div>
+                <dt>公开模组数</dt>
+                <dd>
+                  {selectedServer.modCount == null
+                    ? "服务器未公开"
+                    : `${selectedServer.modCount} 个`}
+                </dd>
+              </div>
+              <div>
+                <dt>寻址方式</dt>
+                <dd>{selectedServer.srvUsed ? "SRV 自动寻址" : "直接连接"}</dd>
+              </div>
+              <div>
+                <dt>探测目标</dt>
+                <dd>{selectedServer.probeTarget ?? selectedServer.address}</dd>
+              </div>
+              <div>
+                <dt>最近在线</dt>
+                <dd>{formatLastOnline(selectedServer.lastOnlineAt)}</dd>
+              </div>
+            </dl>
+            <p className="probe-sample-note">
+              {selectedServer.sampleCount ?? 1} 个近 24 小时采样点
+              {(selectedServer.sampleCount ?? 1) < 12 ? "，数据正在积累" : ""}。
+            </p>
+            <p className="probe-privacy-note">
+              只读取服务器主动公开的信息，不模拟玩家登录。
+            </p>
+          </section>
+        </div>
+      )}
+
       <section className="server-section" aria-labelledby="server-title">
         <div className="section-heading">
           <div>
@@ -595,10 +765,40 @@ export default function Home() {
 
                 <p className="server-note">{server.note}</p>
 
+                <button
+                  className="probe-summary"
+                  type="button"
+                  onClick={() => setSelectedServer(server)}
+                  aria-label={`查看 ${server.address} 的探针详情`}
+                >
+                  <span>
+                    <strong>
+                      {server.status === "online"
+                        ? `${server.latencyMs ?? "—"}ms`
+                        : "离线"}
+                    </strong>
+                    <small>延迟</small>
+                  </span>
+                  <span>
+                    <strong>
+                      {server.availability24h == null
+                        ? "—"
+                        : `${server.availability24h}%`}
+                    </strong>
+                    <small>近 24h</small>
+                  </span>
+                  <span>
+                    <strong>{LOADER_LABELS[server.loader ?? "unknown"]}</strong>
+                    <small>
+                      {CONFIDENCE_LABELS[server.loaderConfidence ?? "unknown"]}
+                    </small>
+                  </span>
+                  <b aria-hidden="true">↗</b>
+                </button>
+
                 <div className="card-footer">
                   <span>{server.auth}</span>
                   <span>{server.version}</span>
-                  <span>{LOADER_LABELS[server.loader ?? "unknown"]}</span>
                   {server.packMode === "none" || !server.packUrl ? (
                     <span className="pack-free">无需整合包</span>
                   ) : (

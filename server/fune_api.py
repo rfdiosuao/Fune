@@ -26,6 +26,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+import dns.exception
+import dns.resolver
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 
@@ -43,6 +45,8 @@ TEXT_API_KEY = os.environ.get("FUNE_TEXT_API_KEY", "")
 TEXT_MODEL = os.environ.get("FUNE_TEXT_MODEL", "gpt-5.6-luna")
 PROBE_INTERVAL_SECONDS = int(os.environ.get("FUNE_PROBE_INTERVAL", "90"))
 OFFLINE_TTL_HOURS = 48
+HISTORY_BUCKET_SECONDS = 300
+HISTORY_RETENTION_SECONDS = 25 * 60 * 60
 MAX_BODY_BYTES = 16_384
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_ICON_BYTES = 128 * 1024
@@ -136,6 +140,13 @@ def init_storage() -> None:
                 version_auto INTEGER NOT NULL DEFAULT 0,
                 players INTEGER NOT NULL DEFAULT 0,
                 max_players INTEGER NOT NULL DEFAULT 0,
+                protocol INTEGER,
+                latency_ms INTEGER,
+                detected_loader TEXT NOT NULL DEFAULT 'unknown',
+                loader_confidence TEXT NOT NULL DEFAULT 'unknown',
+                mod_count INTEGER,
+                srv_used INTEGER NOT NULL DEFAULT 0,
+                probe_target TEXT,
                 status TEXT NOT NULL DEFAULT 'checking',
                 cover_status TEXT NOT NULL DEFAULT 'queued',
                 offline_since TEXT,
@@ -157,11 +168,40 @@ def init_storage() -> None:
             connection.execute(
                 "ALTER TABLE servers ADD COLUMN loader TEXT NOT NULL DEFAULT 'unknown'"
             )
+        migrations = {
+            "protocol": "INTEGER",
+            "latency_ms": "INTEGER",
+            "detected_loader": "TEXT NOT NULL DEFAULT 'unknown'",
+            "loader_confidence": "TEXT NOT NULL DEFAULT 'unknown'",
+            "mod_count": "INTEGER",
+            "srv_used": "INTEGER NOT NULL DEFAULT 0",
+            "probe_target": "TEXT",
+        }
+        for column, definition in migrations.items():
+            if column not in columns:
+                connection.execute(
+                    f"ALTER TABLE servers ADD COLUMN {column} {definition}"
+                )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS probe_samples (
+                server_id TEXT NOT NULL,
+                checked_at INTEGER NOT NULL,
+                online INTEGER NOT NULL CHECK (online IN (0, 1)),
+                latency_ms INTEGER,
+                PRIMARY KEY (server_id, checked_at),
+                FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+            )
+            """
+        )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_servers_created ON servers(created_at DESC)"
         )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_servers_offline ON servers(offline_since)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_probe_samples_time ON probe_samples(checked_at)"
         )
 
 
@@ -246,6 +286,50 @@ def resolve_public_addresses(host: str, port: int) -> list[str]:
     return addresses
 
 
+def resolve_minecraft_endpoint(host: str, port: int) -> dict[str, object]:
+    connect_host = host
+    connect_port = port
+    srv_used = False
+
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        if port == 25565:
+            try:
+                answer = dns.resolver.resolve(
+                    f"_minecraft._tcp.{host}", "SRV", lifetime=2.0
+                )
+                records = [record for record in answer if str(record.target) != "."]
+                if records:
+                    record = min(
+                        records,
+                        key=lambda item: (
+                            int(item.priority),
+                            -int(item.weight),
+                            str(item.target),
+                        ),
+                    )
+                    connect_host = str(record.target).rstrip(".").lower()
+                    connect_port = int(record.port)
+                    srv_used = True
+            except dns.exception.DNSException:
+                pass
+
+    addresses = resolve_public_addresses(connect_host, connect_port)
+    target = (
+        f"[{connect_host}]:{connect_port}"
+        if ":" in connect_host
+        else f"{connect_host}:{connect_port}"
+    )
+    return {
+        "addresses": addresses,
+        "connectHost": connect_host,
+        "connectPort": connect_port,
+        "srvUsed": srv_used,
+        "target": target,
+    }
+
+
 def validate_pack_url(raw: str) -> str:
     value = raw.strip()
     if len(value) > 1200:
@@ -297,17 +381,54 @@ def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
             )
     except OSError:
         pass
+    row_keys = set(row.keys())
+    sample_count = (
+        int(row["sample_count"] or 0) if "sample_count" in row_keys else 0
+    )
+    online_count = (
+        int(row["online_count"] or 0) if "online_count" in row_keys else 0
+    )
+    average_latency = (
+        int(round(row["average_latency_ms"]))
+        if "average_latency_ms" in row_keys
+        and row["average_latency_ms"] is not None
+        else row["latency_ms"]
+    )
+    if not sample_count:
+        sample_count = 1
+        online_count = 1 if row["status"] == "online" else 0
+    detected_loader = row["detected_loader"]
+    declared_loader = row["loader"]
+    effective_loader = (
+        detected_loader if detected_loader != "unknown" else declared_loader
+    )
+    loader_confidence = row["loader_confidence"]
+    if loader_confidence == "unknown" and declared_loader != "unknown":
+        loader_confidence = "declared"
+
     return {
         "id": row["id"],
         "address": row["address"],
         "packUrl": row["pack_url"],
         "packMode": row["pack_mode"],
-        "loader": row["loader"],
+        "loader": effective_loader,
+        "declaredLoader": declared_loader,
+        "detectedLoader": detected_loader,
+        "loaderConfidence": loader_confidence,
         "auth": "正版" if row["auth"] == "online" else "离线",
         "note": row["note"],
         "version": row["version"],
         "players": row["players"],
         "maxPlayers": row["max_players"],
+        "protocol": row["protocol"],
+        "latencyMs": row["latency_ms"],
+        "averageLatencyMs": average_latency,
+        "availability24h": round(online_count * 100 / sample_count, 1),
+        "sampleCount": sample_count,
+        "modCount": row["mod_count"],
+        "srvUsed": bool(row["srv_used"]),
+        "probeTarget": row["probe_target"],
+        "lastOnlineAt": row["last_online_at"],
         "status": row["status"],
         "coverStatus": row["cover_status"],
         "coverUrl": f"/covers/{row['id']}.webp"
@@ -325,11 +446,46 @@ def get_server(server_id: str) -> sqlite3.Row | None:
 
 
 def list_servers() -> list[dict[str, object]]:
+    cutoff = int(time.time()) - 24 * 60 * 60
     with connect_db() as connection:
         rows = connection.execute(
-            "SELECT * FROM servers ORDER BY created_at DESC"
+            """
+            SELECT servers.*,
+                   COUNT(probe_samples.checked_at) AS sample_count,
+                   COALESCE(SUM(probe_samples.online), 0) AS online_count,
+                   AVG(CASE WHEN probe_samples.online = 1
+                            THEN probe_samples.latency_ms END) AS average_latency_ms
+            FROM servers
+            LEFT JOIN probe_samples
+              ON probe_samples.server_id = servers.id
+             AND probe_samples.checked_at >= ?
+            GROUP BY servers.id
+            ORDER BY servers.created_at DESC
+            """,
+            (cutoff,),
         ).fetchall()
     return [row_to_payload(row) for row in rows]
+
+
+def record_probe_sample(
+    connection: sqlite3.Connection,
+    server_id: str,
+    online: bool,
+    latency_ms: int | None,
+    checked_at: int | None = None,
+) -> None:
+    timestamp = int(time.time()) if checked_at is None else checked_at
+    bucket = timestamp - timestamp % HISTORY_BUCKET_SECONDS
+    connection.execute(
+        """
+        INSERT INTO probe_samples (server_id, checked_at, online, latency_ms)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(server_id, checked_at) DO UPDATE SET
+            online = excluded.online,
+            latency_ms = excluded.latency_ms
+        """,
+        (server_id, bucket, 1 if online else 0, latency_ms if online else None),
+    )
 
 
 def _write_varint(value: int) -> bytes:
@@ -402,11 +558,14 @@ def normalize_motd(description: object) -> str:
     return " ".join(value.split())[:160]
 
 
-def detect_loader(payload: dict[str, object], version_name: str) -> str:
+def detect_loader_details(
+    payload: dict[str, object], version_name: str
+) -> tuple[str, str, int | None]:
     version_signal = version_name.casefold()
     forge_data = payload.get("forgeData")
     legacy_modinfo = payload.get("modinfo")
     mod_ids: list[str] = []
+    mod_count: int | None = None
 
     for container in (forge_data, legacy_modinfo):
         if not isinstance(container, dict):
@@ -414,6 +573,7 @@ def detect_loader(payload: dict[str, object], version_name: str) -> str:
         mods = container.get("mods") or container.get("modList")
         if not isinstance(mods, list):
             continue
+        mod_count = max(mod_count or 0, min(len(mods), 5_000))
         for mod in mods[:500]:
             if not isinstance(mod, dict):
                 continue
@@ -423,25 +583,36 @@ def detect_loader(payload: dict[str, object], version_name: str) -> str:
 
     signal = " ".join([version_signal, *mod_ids])
     if any(name in signal for name in ("mohist", "arclight", "catserver", "magma")):
-        return "hybrid"
-    if "neoforge" in signal or "neo_forge" in signal:
-        return "neoforge"
-    if "fabric" in signal:
-        return "fabric"
-    if "quilt" in signal:
-        return "quilt"
-    if (
+        loader = "hybrid"
+    elif "neoforge" in signal or "neo_forge" in signal:
+        loader = "neoforge"
+    elif "fabric" in signal:
+        loader = "fabric"
+    elif "quilt" in signal:
+        loader = "quilt"
+    elif (
         "forge" in signal
         or isinstance(forge_data, dict)
         or isinstance(legacy_modinfo, dict)
     ):
-        return "forge"
-    if any(
+        loader = "forge"
+    elif any(
         name in version_signal
         for name in ("paper", "spigot", "purpur", "bukkit", "velocity", "waterfall")
     ):
-        return "paper"
-    return "unknown"
+        loader = "paper"
+    else:
+        return "unknown", "unknown", mod_count
+
+    explicit_mod_data = isinstance(forge_data, dict) or isinstance(
+        legacy_modinfo, dict
+    )
+    confidence = "confirmed" if explicit_mod_data else "detected"
+    return loader, confidence, mod_count
+
+
+def detect_loader(payload: dict[str, object], version_name: str) -> str:
+    return detect_loader_details(payload, version_name)[0]
 
 
 def suggest_version(version_name: str) -> str:
@@ -550,12 +721,18 @@ def _validate_status_payload(payload: object) -> dict[str, object]:
     if not isinstance(version_name, str) or not version_name.strip():
         raise ValueError("invalid Minecraft version name")
 
+    loader, loader_confidence, mod_count = detect_loader_details(
+        payload, version_name
+    )
     result: dict[str, object] = {
         "players": online,
         "maxPlayers": maximum,
         "version": version_name.strip()[:64],
+        "protocol": protocol,
         "motd": normalize_motd(payload.get("description")),
-        "loader": detect_loader(payload, version_name),
+        "loader": loader,
+        "loaderConfidence": loader_confidence,
+        "modCount": mod_count,
     }
     favicon = payload.get("favicon")
     if (
@@ -614,26 +791,29 @@ def store_server_icon(server_id: str, favicon: object) -> None:
 
 
 def ping_minecraft(
-    host: str, port: int, addresses: list[str] | None = None
+    host: str,
+    port: int,
+    endpoint: dict[str, object] | None = None,
 ) -> dict[str, object]:
     last_error: Exception | None = None
-    resolved_addresses = (
-        addresses if addresses is not None else resolve_public_addresses(host, port)
-    )
+    resolved_endpoint = endpoint or resolve_minecraft_endpoint(host, port)
+    resolved_addresses = list(resolved_endpoint["addresses"])
+    connect_port = int(resolved_endpoint["connectPort"])
     for address in resolved_addresses[:2]:
         family = socket.AF_INET6 if ":" in address else socket.AF_INET
         connection = socket.socket(family, socket.SOCK_STREAM)
         connection.settimeout(4.5)
         try:
-            connection.connect((address, port))
+            connection.connect((address, connect_port))
             handshake = (
                 _write_varint(0)
                 + _write_varint(47)
                 + _pack_string(host)
-                + struct.pack(">H", port)
+                + struct.pack(">H", connect_port)
                 + _write_varint(1)
             )
             connection.sendall(_write_varint(len(handshake)) + handshake)
+            status_started = time.perf_counter()
             connection.sendall(b"\x01\x00")
             packet_length = _read_varint(connection)
             if packet_length < 3 or packet_length > 1_048_576:
@@ -644,7 +824,38 @@ def ping_minecraft(
             if json_length > packet_length or json_length > 1_048_576:
                 raise ValueError("invalid status response length")
             payload = json.loads(_read_exact(connection, json_length))
-            return _validate_status_payload(payload)
+            result = _validate_status_payload(payload)
+            status_latency_ms = max(
+                1, min(60_000, round((time.perf_counter() - status_started) * 1000))
+            )
+            latency_ms = status_latency_ms
+
+            nonce = time.time_ns() & 0x7FFF_FFFF_FFFF_FFFF
+            ping_packet = _write_varint(1) + struct.pack(">q", nonce)
+            try:
+                connection.settimeout(2.0)
+                ping_started = time.perf_counter()
+                connection.sendall(_write_varint(len(ping_packet)) + ping_packet)
+                pong_length = _read_varint(connection)
+                if not 9 <= pong_length <= 16 or _read_varint(connection) != 1:
+                    raise ValueError("invalid pong packet")
+                if struct.unpack(">q", _read_exact(connection, 8))[0] != nonce:
+                    raise ValueError("pong nonce mismatch")
+                latency_ms = max(
+                    1,
+                    min(60_000, round((time.perf_counter() - ping_started) * 1000)),
+                )
+            except (OSError, ValueError, ConnectionError):
+                pass
+
+            result.update(
+                {
+                    "latencyMs": latency_ms,
+                    "srvUsed": bool(resolved_endpoint["srvUsed"]),
+                    "probeTarget": str(resolved_endpoint["target"]),
+                }
+            )
+            return result
         except (OSError, ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
             last_error = error
         finally:
@@ -671,17 +882,33 @@ def probe_and_store(server_id: str) -> None:
                     """
                     UPDATE servers
                     SET status = 'online', players = ?, max_players = ?, version = ?,
-                        offline_since = NULL, last_online_at = ?, updated_at = ?
+                        protocol = ?, latency_ms = ?, detected_loader = ?,
+                        loader_confidence = ?, mod_count = ?, srv_used = ?,
+                        probe_target = ?, offline_since = NULL,
+                        last_online_at = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
                         result["players"],
                         result["maxPlayers"],
                         reported_version,
+                        result.get("protocol"),
+                        result.get("latencyMs"),
+                        result.get("loader", "unknown"),
+                        result.get("loaderConfidence", "unknown"),
+                        result.get("modCount"),
+                        1 if result.get("srvUsed") else 0,
+                        result.get("probeTarget"),
                         now,
                         now,
                         server_id,
                     ),
+                )
+                record_probe_sample(
+                    connection,
+                    server_id,
+                    True,
+                    result.get("latencyMs"),
                 )
         except (ConnectionError, ValidationError, OSError, ValueError) as error:
             LOGGER.info("probe offline id=%s reason=%s", server_id, type(error).__name__)
@@ -690,11 +917,13 @@ def probe_and_store(server_id: str) -> None:
                     """
                     UPDATE servers
                     SET status = 'offline', players = 0, max_players = 0,
+                        latency_ms = NULL,
                         offline_since = COALESCE(offline_since, ?), updated_at = ?
                     WHERE id = ?
                     """,
                     (now, now, server_id),
                 )
+                record_probe_sample(connection, server_id, False, None)
     finally:
         with PROBE_LOCK:
             PROBE_ACTIVE.discard(server_id)
@@ -820,6 +1049,10 @@ def remove_expired_servers() -> None:
         timespec="seconds"
     )
     with connect_db() as connection:
+        connection.execute(
+            "DELETE FROM probe_samples WHERE checked_at < ?",
+            (int(time.time()) - HISTORY_RETENTION_SECONDS,),
+        )
         expired = connection.execute(
             "SELECT id FROM servers WHERE offline_since IS NOT NULL AND offline_since <= ?",
             (cutoff,),
@@ -853,11 +1086,11 @@ def scheduler() -> None:
 def inspect_server(payload: dict[str, object], client: str) -> dict[str, object]:
     check_inspect_rate_limit(client)
     host, port, address = parse_address(str(payload.get("address", "")))
-    addresses = resolve_public_addresses(host, port)
+    endpoint = resolve_minecraft_endpoint(host, port)
     if not PUBLISH_PROBE_SLOTS.acquire(blocking=False):
         raise ValidationError("现在正在听很多世界，过一会儿再试。")
     try:
-        result = ping_minecraft(host, port, addresses)
+        result = ping_minecraft(host, port, endpoint)
     except (ConnectionError, OSError, ValueError) as error:
         raise ValidationError(
             "没有听到这台 Minecraft Java 服务器，请检查 IP 和端口。"
@@ -874,6 +1107,12 @@ def inspect_server(payload: dict[str, object], client: str) -> dict[str, object]
         "version": suggest_version(reported_version),
         "reportedVersion": reported_version,
         "loader": loader,
+        "loaderConfidence": result.get("loaderConfidence", "unknown"),
+        "modCount": result.get("modCount"),
+        "protocol": result.get("protocol"),
+        "latencyMs": result.get("latencyMs"),
+        "srvUsed": bool(result.get("srvUsed")),
+        "probeTarget": result.get("probeTarget"),
         "motd": motd,
         "note": note,
         "aiEnhanced": ai_enhanced,
@@ -912,11 +1151,11 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     if duplicate is not None:
         raise ValidationError("这个服务器已经在这里了。")
 
-    addresses = resolve_public_addresses(host, port)
+    endpoint = resolve_minecraft_endpoint(host, port)
     if not PUBLISH_PROBE_SLOTS.acquire(blocking=False):
         raise ValidationError("现在探测的人有点多，过一会儿再试。")
     try:
-        probe_result = ping_minecraft(host, port, addresses)
+        probe_result = ping_minecraft(host, port, endpoint)
     except (ConnectionError, OSError, ValueError) as error:
         LOGGER.info(
             "publish probe rejected host=%s port=%s reason=%s",
@@ -951,9 +1190,12 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                 """
                 INSERT INTO servers (
                     id, address, host, port, pack_url, pack_mode, loader, auth,
-                    note, version, version_auto, players, max_players, status,
-                    cover_status, last_online_at, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?, ?)
+                    note, version, version_auto, players, max_players, protocol,
+                    latency_ms, detected_loader, loader_confidence, mod_count,
+                    srv_used, probe_target, status, cover_status, last_online_at,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                          'online', ?, ?, ?, ?)
                 """,
                 (
                     server_id,
@@ -969,11 +1211,24 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                     1 if selected_version == "auto" else 0,
                     probe_result["players"],
                     probe_result["maxPlayers"],
+                    probe_result.get("protocol"),
+                    probe_result.get("latencyMs"),
+                    probe_result.get("loader", "unknown"),
+                    probe_result.get("loaderConfidence", "unknown"),
+                    probe_result.get("modCount"),
+                    1 if probe_result.get("srvUsed") else 0,
+                    probe_result.get("probeTarget"),
                     cover_status,
                     now,
                     now,
                     now,
                 ),
+            )
+            record_probe_sample(
+                connection,
+                server_id,
+                True,
+                probe_result.get("latencyMs"),
             )
     except sqlite3.IntegrityError as error:
         raise ValidationError("这个服务器已经在这里了。") from error
@@ -988,7 +1243,7 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
 
 
 class FuneHandler(BaseHTTPRequestHandler):
-    server_version = "FuneProbe/1.0"
+    server_version = "FuneProbe/2.0"
     sys_version = ""
 
     def _send_json(self, status: int, payload: dict[str, object]) -> None:

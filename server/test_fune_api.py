@@ -1,6 +1,7 @@
 import base64
 import json
 import tempfile
+import time
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -8,6 +9,15 @@ from unittest import mock
 
 import fune_api
 from PIL import Image
+
+
+PUBLIC_ENDPOINT = {
+    "addresses": ["1.1.1.1"],
+    "connectHost": "mc.example.com",
+    "connectPort": 25565,
+    "srvUsed": False,
+    "target": "mc.example.com:25565",
+}
 
 
 def make_server_icon(size=(64, 64)):
@@ -53,8 +63,11 @@ class ProbeTests(unittest.TestCase):
                 "players": 7,
                 "maxPlayers": 20,
                 "version": "1.21.1",
+                "protocol": 767,
                 "motd": "A server",
                 "loader": "unknown",
+                "loaderConfidence": "unknown",
+                "modCount": None,
             },
         )
 
@@ -95,9 +108,40 @@ class ProbeTests(unittest.TestCase):
         )
         self.assertEqual(fune_api.detect_loader({}, "1.21.11"), "unknown")
 
+    def test_loader_details_include_evidence_and_mod_count(self):
+        self.assertEqual(
+            fune_api.detect_loader_details(
+                {"forgeData": {"mods": [{"modId": "forge"}, {"modId": "jei"}]}},
+                "1.20.1",
+            ),
+            ("forge", "confirmed", 2),
+        )
+
     def test_version_suggestion_only_uses_supported_exact_match(self):
         self.assertEqual(fune_api.suggest_version("Paper 1.21.11"), "1.21.11")
         self.assertEqual(fune_api.suggest_version("Requires 1.8 / 1.21"), "auto")
+
+    def test_srv_endpoint_is_resolved_before_public_address_check(self):
+        record = mock.MagicMock()
+        record.target = "node.example.net."
+        record.port = 25577
+        record.priority = 0
+        record.weight = 10
+        with (
+            mock.patch.object(fune_api.dns.resolver, "resolve", return_value=[record]),
+            mock.patch.object(
+                fune_api,
+                "resolve_public_addresses",
+                return_value=["203.0.113.9"],
+            ) as resolve,
+        ):
+            endpoint = fune_api.resolve_minecraft_endpoint(
+                "play.example.com", 25565
+            )
+        self.assertTrue(endpoint["srvUsed"])
+        self.assertEqual(endpoint["connectPort"], 25577)
+        self.assertEqual(endpoint["target"], "node.example.net:25577")
+        resolve.assert_called_once_with("node.example.net", 25577)
 
 
 class IconTests(unittest.TestCase):
@@ -146,7 +190,7 @@ class PublishTests(unittest.TestCase):
         self.temporary_directory.cleanup()
 
     @mock.patch.object(fune_api, "check_rate_limit")
-    @mock.patch.object(fune_api, "resolve_public_addresses", return_value=["1.1.1.1"])
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
     @mock.patch.object(fune_api, "ping_minecraft", side_effect=ConnectionError("no status"))
     def test_failed_probe_never_enters_database(self, _ping, _resolve, _rate):
         with self.assertRaises(fune_api.ValidationError):
@@ -157,11 +201,21 @@ class PublishTests(unittest.TestCase):
 
     @mock.patch.object(fune_api.COVER_QUEUE, "put")
     @mock.patch.object(fune_api, "check_rate_limit")
-    @mock.patch.object(fune_api, "resolve_public_addresses", return_value=["1.1.1.1"])
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
     @mock.patch.object(
         fune_api,
         "ping_minecraft",
-        return_value={"players": 7, "maxPlayers": 20, "version": "1.21.1"},
+        return_value={
+            "players": 7,
+            "maxPlayers": 20,
+            "version": "1.21.1",
+            "protocol": 767,
+            "latencyMs": 42,
+            "loader": "fabric",
+            "loaderConfidence": "detected",
+            "srvUsed": False,
+            "probeTarget": "mc.example.com:25565",
+        },
     )
     def test_verified_server_is_inserted_online(
         self, ping, _resolve, _rate, queue_put
@@ -173,12 +227,15 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(server["version"], "1.21.1")
         self.assertEqual(server["packMode"], "required")
         self.assertEqual(server["loader"], "fabric")
-        ping.assert_called_once_with("mc.example.com", 25565, ["1.1.1.1"])
+        self.assertEqual(server["latencyMs"], 42)
+        self.assertEqual(server["protocol"], 767)
+        self.assertEqual(server["availability24h"], 100.0)
+        ping.assert_called_once_with("mc.example.com", 25565, PUBLIC_ENDPOINT)
         queue_put.assert_called_once_with(server["id"])
 
     @mock.patch.object(fune_api.COVER_QUEUE, "put")
     @mock.patch.object(fune_api, "check_rate_limit")
-    @mock.patch.object(fune_api, "resolve_public_addresses", return_value=["1.1.1.1"])
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
     @mock.patch.object(
         fune_api,
         "ping_minecraft",
@@ -201,10 +258,44 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(server["loader"], "vanilla")
         self.assertEqual(server["version"], "26.2")
 
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={
+            "players": 1,
+            "maxPlayers": 8,
+            "version": "1.21.1",
+            "latencyMs": 80,
+        },
+    )
+    def test_list_calculates_24h_availability(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        server = fune_api.create_server(self.payload, "198.51.100.9")
+        now = int(time.time()) // fune_api.HISTORY_BUCKET_SECONDS * fune_api.HISTORY_BUCKET_SECONDS
+        with fune_api.connect_db() as connection:
+            connection.execute("DELETE FROM probe_samples")
+            for offset, online, latency in (
+                (0, True, 80),
+                (-300, True, 100),
+                (-600, True, 120),
+                (-900, False, None),
+            ):
+                fune_api.record_probe_sample(
+                    connection, server["id"], online, latency, now + offset
+                )
+        listed = fune_api.list_servers()[0]
+        self.assertEqual(listed["availability24h"], 75.0)
+        self.assertEqual(listed["averageLatencyMs"], 100)
+        self.assertEqual(listed["sampleCount"], 4)
+
 
 class InspectTests(unittest.TestCase):
     @mock.patch.object(fune_api, "check_inspect_rate_limit")
-    @mock.patch.object(fune_api, "resolve_public_addresses", return_value=["1.1.1.1"])
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
     @mock.patch.object(
         fune_api,
         "ping_minecraft",
@@ -214,6 +305,12 @@ class InspectTests(unittest.TestCase):
             "version": "Paper 1.21.11",
             "motd": "今晚一起开荒",
             "loader": "paper",
+            "loaderConfidence": "detected",
+            "modCount": None,
+            "protocol": 774,
+            "latencyMs": 36,
+            "srvUsed": False,
+            "probeTarget": "play.example.com:25565",
             "favicon": "data:image/png;base64,icon",
         },
     )
@@ -227,9 +324,11 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(result["note"], "今晚一起开荒")
         self.assertFalse(result["aiEnhanced"])
         self.assertTrue(result["hasIcon"])
+        self.assertEqual(result["latencyMs"], 36)
+        self.assertEqual(result["protocol"], 774)
         self.assertNotIn("auth", result)
         self.assertNotIn("packUrl", result)
-        ping.assert_called_once_with("play.example.com", 25565, ["1.1.1.1"])
+        ping.assert_called_once_with("play.example.com", 25565, PUBLIC_ENDPOINT)
 
     def test_ai_rewrites_motd_with_strict_json(self):
         response = mock.MagicMock()
