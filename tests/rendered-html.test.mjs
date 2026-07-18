@@ -44,7 +44,7 @@ test("服务器端渲染服呢首页", async () => {
   assert.match(html, /application\/ld\+json/);
   assert.match(html, /WebApplication/);
   assert.match(html, />丢个服</);
-  assert.match(html, />复制 IP</);
+  assert.match(html, /每个房间都带服务器 IP/);
   assert.match(html, /连续离线 48 小时/);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape/);
 });
@@ -91,6 +91,9 @@ test("发布入口使用弹窗与轻量海报", async () => {
   assert.match(page, /closeOnEscape/);
   assert.match(page, /select name="version"/);
   assert.match(page, />自动探测</);
+  assert.match(page, /fetch\("\/api\/servers"/);
+  assert.match(page, /server\.coverUrl/);
+  assert.match(page, /封面生成中/);
   assert.match(page, /hero-fune-768\.avif/);
   assert.ok(desktopPoster.size < 150_000);
   assert.ok(mobilePoster.size < 80_000);

@@ -1,0 +1,30 @@
+[Unit]
+Description=Fune Minecraft server probe and cover worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fune
+Group=fune
+WorkingDirectory=/opt/fune-api/current
+Environment=PYTHONUNBUFFERED=1
+Environment=FUNE_HOST=127.0.0.1
+Environment=FUNE_PORT=18794
+Environment=FUNE_DB_PATH=/var/lib/fune/fune.db
+Environment=FUNE_COVER_DIR=/var/lib/fune/covers
+Environment=FUNE_IMAGE_API_URL=http://127.0.0.1:3002/v1/images/generations
+ExecStart=/opt/fune-api/venv/bin/python /opt/fune-api/current/fune_api.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/fune
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

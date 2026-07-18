@@ -103,6 +103,20 @@ a {
   transition: transform 140ms ease, box-shadow 140ms ease;
 }
 
+.submit-button:disabled {
+  cursor: wait;
+  opacity: 0.64;
+  transform: none;
+}
+
+.form-error {
+  grid-column: 1 / -1;
+  margin: -8px 0 0;
+  color: #b42318;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .publish-button {
   display: inline-flex;
   align-items: center;
@@ -411,6 +425,44 @@ select:focus-visible {
   gap: 18px;
 }
 
+.empty-state {
+  grid-column: 1 / -1;
+  display: grid;
+  min-height: 260px;
+  place-items: center;
+  align-content: center;
+  border: 2px dashed var(--line);
+  border-radius: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.empty-state > span {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 14px;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: var(--orange);
+  box-shadow: 4px 4px 0 var(--ink);
+  color: var(--ink);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 26px;
+  font-weight: 900;
+}
+
+.empty-state strong {
+  color: var(--ink);
+  font-size: 18px;
+}
+
+.empty-state p {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
 .server-card {
   min-width: 0;
   overflow: hidden;
@@ -445,8 +497,16 @@ select:focus-visible {
   transition: transform 500ms ease;
 }
 
+.server-cover > img.generated-cover {
+  transform: scale(1.01);
+}
+
 .server-card:hover .server-cover > img {
   transform: scale(1.62);
+}
+
+.server-card:hover .server-cover > img.generated-cover {
+  transform: scale(1.045);
 }
 
 .cover-shade {
@@ -471,6 +531,20 @@ select:focus-visible {
   font-weight: 800;
 }
 
+.cover-progress {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  border-radius: 999px;
+  background: rgba(10, 12, 20, 0.68);
+  color: white;
+  padding: 6px 9px;
+  font-size: 10px;
+  font-weight: 800;
+  backdrop-filter: blur(6px);
+}
+
 .status-dot {
   width: 8px;
   height: 8px;
@@ -484,6 +558,11 @@ select:focus-visible {
   background: #e8a929;
   box-shadow: 0 0 0 3px color-mix(in srgb, #e8a929 22%, transparent);
   animation: pulse 1s infinite alternate;
+}
+
+.status-dot.is-offline {
+  background: #a8a29a;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #a8a29a 22%, transparent);
 }
 
 @keyframes pulse {
@@ -508,6 +587,11 @@ select:focus-visible {
   margin-left: 4px;
   font-family: Arial, "PingFang SC", sans-serif;
   font-size: 11px;
+  letter-spacing: 0;
+}
+
+.player-count.is-offline {
+  font-size: 18px;
   letter-spacing: 0;
 }
 

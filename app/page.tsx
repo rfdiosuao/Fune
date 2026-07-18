@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 
 type Server = {
-  id: number;
+  id: string;
   address: string;
   packUrl: string;
   auth: "正版" | "离线";
@@ -11,54 +11,52 @@ type Server = {
   version: string;
   players: number;
   maxPlayers: number;
-  status: "online" | "checking";
-  coverPosition: string;
+  status: "online" | "offline" | "checking";
+  coverUrl: string | null;
+  coverStatus: "queued" | "generating" | "ready" | "failed";
 };
 
-const starterServers: Server[] = [
-  {
-    id: 1,
-    address: "mc.happycraft.cn",
-    packUrl: "https://example.com/modpack",
-    auth: "正版",
-    note: "今晚八点开荒，来了就开。",
-    version: "1.20.1",
-    players: 7,
-    maxPlayers: 20,
-    status: "online",
-    coverPosition: "10% 88%",
-  },
-  {
-    id: 2,
-    address: "play.cube.fun:25566",
-    packUrl: "https://example.com/create",
-    auth: "离线",
-    note: "轻量机械生存，不肝，慢慢玩。",
-    version: "1.21.1",
-    players: 3,
-    maxPlayers: 12,
-    status: "online",
-    coverPosition: "66% 82%",
-  },
-  {
-    id: 3,
-    address: "vanilla.moon.cc",
-    packUrl: "https://example.com/vanilla-plus",
-    auth: "正版",
-    note: "原版加一点点优化，缺两个长期玩家。",
-    version: "1.20.6",
-    players: 1,
-    maxPlayers: 10,
-    status: "online",
-    coverPosition: "88% 38%",
-  },
-];
-
 export default function Home() {
-  const [servers, setServers] = useState(starterServers);
+  const [servers, setServers] = useState<Server[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
   const modalRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function refreshServers() {
+      try {
+        const response = await fetch("/api/servers", {
+          headers: { accept: "application/json" },
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("probe unavailable");
+        const data = (await response.json()) as { servers: Server[] };
+        if (!active) return;
+        setServers(data.servers);
+        setLoadError(false);
+      } catch {
+        if (active) setLoadError(true);
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    }
+
+    void refreshServers();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshServers();
+    }, 20_000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!showForm) return;
@@ -89,43 +87,48 @@ export default function Home() {
     window.setTimeout(() => setCopiedIp(null), 1600);
   }
 
-  function submitServer(event: FormEvent<HTMLFormElement>) {
+  async function submitServer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSubmitting) return;
+
     const form = new FormData(event.currentTarget);
-    const id = Date.now();
-    const selectedVersion = String(form.get("version") ?? "auto");
-    const server: Server = {
-      id,
-      address: String(form.get("address")),
-      packUrl: String(form.get("packUrl")),
-      auth: form.get("auth") === "offline" ? "离线" : "正版",
-      note: String(form.get("note")),
-      version: selectedVersion === "auto" ? "探测中" : selectedVersion,
-      players: 0,
-      maxPlayers: 0,
-      status: "checking",
-      coverPosition: "68% 66%",
-    };
+    const formElement = event.currentTarget;
+    setSubmitError(null);
+    setIsSubmitting(true);
 
-    setServers((current) => [server, ...current]);
-    setShowForm(false);
-    event.currentTarget.reset();
+    try {
+      const response = await fetch("/api/servers", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          address: String(form.get("address")),
+          packUrl: String(form.get("packUrl")),
+          auth: form.get("auth") === "offline" ? "offline" : "online",
+          note: String(form.get("note")),
+          version: String(form.get("version") ?? "auto"),
+        }),
+      });
+      const data = (await response.json()) as {
+        server?: Server;
+        error?: string;
+      };
+      if (!response.ok || !data.server) {
+        throw new Error(data.error || "发布失败，请稍后再试。");
+      }
 
-    window.setTimeout(() => {
-      setServers((current) =>
-        current.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                status: "online",
-                version: item.version === "探测中" ? "1.20.1" : item.version,
-                players: 1,
-                maxPlayers: 20,
-              }
-            : item,
-        ),
+      setServers((current) => [
+        data.server!,
+        ...current.filter((item) => item.id !== data.server!.id),
+      ]);
+      setShowForm(false);
+      formElement.reset();
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error ? error.message : "发布失败，请稍后再试。",
       );
-    }, 1400);
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   return (
@@ -271,8 +274,17 @@ export default function Home() {
                   required
                 />
               </label>
-              <button className="submit-button" type="submit">
-                丢上来
+              {submitError && (
+                <p className="form-error" role="alert">
+                  {submitError}
+                </p>
+              )}
+              <button
+                className="submit-button"
+                type="submit"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? "正在开门…" : "丢上来"}
               </button>
             </form>
           </section>
@@ -285,13 +297,26 @@ export default function Home() {
             <span className="section-kicker">LIVE WORLDS</span>
             <h2 id="server-title">现在有人</h2>
           </div>
-          <span className="room-count">{servers.length} 个房间</span>
+          <span className="room-count">
+            {isLoading ? "探测中" : `${servers.length} 个房间`}
+          </span>
         </div>
         <p className="section-description">
           每个房间都带服务器 IP、整合包链接和在线探测结果。
         </p>
 
         <div className="server-list">
+          {!isLoading && servers.length === 0 && (
+            <div className="empty-state">
+              <span aria-hidden="true">?</span>
+              <strong>{loadError ? "探针暂时没回应" : "还没有服"}</strong>
+              <p>
+                {loadError
+                  ? "页面还在，稍后会自动重试。"
+                  : "第一个把门打开的人，会出现在这里。"}
+              </p>
+            </div>
+          )}
           {servers.map((server) => (
             <article
               className="server-card"
@@ -300,31 +325,53 @@ export default function Home() {
             >
               <div className="server-cover">
                 <img
-                  src="/hero-fune-768.avif"
+                  className={server.coverUrl ? "generated-cover" : undefined}
+                  src={server.coverUrl ?? "/hero-fune-768.avif"}
                   width={768}
                   height={512}
                   loading="lazy"
                   decoding="async"
-                  alt=""
-                  style={{ objectPosition: server.coverPosition }}
+                  alt={
+                    server.coverUrl
+                      ? `${server.address} 的专属 Minecraft 服务器封面`
+                      : ""
+                  }
                 />
                 <div className="cover-shade" aria-hidden="true" />
+                {(server.coverStatus === "queued" ||
+                  server.coverStatus === "generating") && (
+                  <span className="cover-progress">封面生成中</span>
+                )}
                 <div className="status-line">
                   <span
                     className={`status-dot ${
-                      server.status === "checking" ? "is-checking" : ""
+                      server.status === "checking"
+                        ? "is-checking"
+                        : server.status === "offline"
+                          ? "is-offline"
+                          : ""
                     }`}
                     aria-hidden="true"
                   />
                   <span>
-                    {server.status === "checking" ? "正在探测" : "在线"}
+                    {server.status === "checking"
+                      ? "正在探测"
+                      : server.status === "offline"
+                        ? "离线"
+                        : "在线"}
                   </span>
                 </div>
-                <strong className="player-count">
+                <strong
+                  className={`player-count ${
+                    server.status === "offline" ? "is-offline" : ""
+                  }`}
+                >
                   {server.status === "checking"
                     ? "…"
-                    : `${server.players}/${server.maxPlayers}`}
-                  <small>人</small>
+                    : server.status === "offline"
+                      ? "离线"
+                      : `${server.players}/${server.maxPlayers}`}
+                  {server.status === "online" && <small>人</small>}
                 </strong>
               </div>
 
