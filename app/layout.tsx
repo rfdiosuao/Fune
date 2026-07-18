@@ -1,22 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-const SITE_URL = "https://fune-mc.bushy-koi-9345.chatgpt.site";
+const SITE_URL = "https://fune.heang.top";
 const SITE_NAME = "服呢";
 const SITE_TITLE = "Minecraft服务器列表与IP在线探针｜服呢";
 const SITE_DESCRIPTION =
   "服呢是极简的 Minecraft 服务器列表与在线探针：免登录发布服务器 IP、整合包下载链接、游戏版本和正版或离线模式，快速查看在线人数；连续离线 48 小时自动下架。";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -77,11 +66,9 @@ export const metadata: Metadata = {
   robots: {
     index: true,
     follow: true,
-    nocache: false,
     googleBot: {
       index: true,
       follow: true,
-      noimageindex: false,
       "max-image-preview": "large",
       "max-snippet": -1,
       "max-video-preview": -1,
@@ -198,9 +185,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
+      <body>
         {children}
         <script
           type="application/ld+json"

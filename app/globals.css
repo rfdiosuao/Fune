@@ -80,7 +80,7 @@ a {
   background: var(--orange);
   box-shadow: 4px 4px 0 var(--ink);
   color: var(--ink);
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 24px;
   font-weight: 900;
   line-height: 1;
@@ -186,7 +186,7 @@ select:focus-visible {
 }
 
 .poster-caption span {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.12em;
@@ -277,7 +277,7 @@ select:focus-visible {
   display: block;
   margin-bottom: 5px;
   color: var(--orange);
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 10px;
   font-weight: 900;
   letter-spacing: 0.12em;
@@ -497,7 +497,7 @@ select:focus-visible {
   right: 14px;
   bottom: 10px;
   color: white;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 34px;
   letter-spacing: -0.08em;
   line-height: 1;
@@ -525,7 +525,7 @@ select:focus-visible {
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 16px;
   font-weight: 750;
   letter-spacing: -0.04em;

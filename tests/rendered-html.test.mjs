@@ -37,6 +37,7 @@ test("服务器端渲染服呢首页", async () => {
     /<title>Minecraft服务器列表与IP在线探针｜服呢<\/title>/,
   );
   assert.match(html, /rel="canonical"/);
+  assert.match(html, /https:\/\/fune\.heang\.top/);
   assert.match(html, /name="description"/);
   assert.match(html, /name="robots" content="index, follow/);
   assert.match(html, /property="og:site_name" content="服呢"/);
@@ -57,8 +58,8 @@ test("提供搜索引擎抓取文件与品牌图标", async () => {
   );
 
   assert.match(robots, /User-agent: \*/);
-  assert.match(robots, /Sitemap: https:\/\/fune-mc\./);
-  assert.match(sitemap, /<loc>https:\/\/fune-mc\.[^<]+<\/loc>/);
+  assert.match(robots, /Sitemap: https:\/\/fune\.heang\.top/);
+  assert.match(sitemap, /<loc>https:\/\/fune\.heang\.top\/<\/loc>/);
   assert.match(sitemap, /<image:image>/);
   assert.equal(JSON.parse(manifest).lang, "zh-CN");
 
