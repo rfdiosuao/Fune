@@ -101,13 +101,10 @@ test("已移除临时骨架屏", async () => {
   await assert.rejects(access(new URL("app\/_sites-preview", templateRoot)));
 });
 
-test("发布入口使用弹窗与轻量海报", async () => {
+test("发布入口使用弹窗与兼容海报", async () => {
   const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
-  const desktopPoster = await stat(
-    new URL("../public/hero-fune-1280.avif", import.meta.url),
-  );
-  const mobilePoster = await stat(
-    new URL("../public/hero-fune-768.avif", import.meta.url),
+  const compatiblePoster = await stat(
+    new URL("../public/hero-fune-share.jpg", import.meta.url),
   );
 
   assert.match(page, /role="dialog"/);
@@ -118,9 +115,9 @@ test("发布入口使用弹窗与轻量海报", async () => {
   assert.match(page, /fetch\("\/api\/servers"/);
   assert.match(page, /server\.coverUrl/);
   assert.match(page, /封面生成中/);
-  assert.match(page, /hero-fune-768\.avif/);
-  assert.ok(desktopPoster.size < 150_000);
-  assert.ok(mobilePoster.size < 80_000);
+  assert.match(page, /hero-fune-share\.jpg\?v=3/);
+  assert.doesNotMatch(page, /hero-fune-\d+\.avif/);
+  assert.ok(compatiblePoster.size < 300_000);
   await assert.rejects(
     access(new URL("../public/hero-fune-v3.png", import.meta.url)),
   );

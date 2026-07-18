@@ -156,13 +156,8 @@ export default function Home() {
       <header className="hero" id="top">
         <div className="hero-poster">
           <picture>
-            <source
-              type="image/avif"
-              srcSet="/hero-fune-768.avif?v=2 768w, /hero-fune-1280.avif?v=2 1280w"
-              sizes="(max-width: 640px) calc(100vw - 28px), 1120px"
-            />
             <img
-              src="/hero-fune-share.jpg"
+              src="/hero-fune-share.jpg?v=3"
               width={1280}
               height={853}
               fetchPriority="high"
@@ -326,7 +321,7 @@ export default function Home() {
               <div className="server-cover">
                 <img
                   className={server.coverUrl ? "generated-cover" : undefined}
-                  src={server.coverUrl ?? "/hero-fune-768.avif"}
+                  src={server.coverUrl ?? "/hero-fune-share.jpg?v=3"}
                   width={768}
                   height={512}
                   loading="lazy"
