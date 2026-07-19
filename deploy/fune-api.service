@@ -15,6 +15,10 @@ Environment=FUNE_DB_PATH=/var/lib/fune/fune.db
 Environment=FUNE_COVER_DIR=/var/lib/fune/covers
 Environment=FUNE_IMAGE_API_URL=http://127.0.0.1:3002/v1/images/generations
 EnvironmentFile=-/etc/fune-api.env
+# Keep the database private while allowing Nginx to traverse only the public
+# cover directory. The fixed commands run as root before the sandboxed service.
+ExecStartPre=+/usr/bin/install -d -o fune -g www-data -m 0710 /var/lib/fune
+ExecStartPre=+/usr/bin/install -d -o fune -g www-data -m 0750 /var/lib/fune/covers
 ExecStart=/opt/fune-api/venv/bin/python /opt/fune-api/current/fune_api.py
 Restart=on-failure
 RestartSec=3
