@@ -1111,7 +1111,18 @@ export default function Home() {
 
       <footer>
         <p>连续离线 48 小时，房间会自动消失。</p>
-        <a href="/sitemap.xml">站点地图</a>
+        <nav className="footer-links" aria-label="页脚链接">
+          <a
+            className="footer-github"
+            href="https://github.com/rfdiosuao/Fune"
+            target="_blank"
+            rel="noreferrer"
+          >
+            GitHub · 开源代码 <span aria-hidden="true">↗</span>
+          </a>
+          <span aria-hidden="true">/</span>
+          <a href="/sitemap.xml">站点地图</a>
+        </nav>
       </footer>
     </main>
   );

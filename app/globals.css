@@ -1127,12 +1127,34 @@ footer {
 }
 
 footer p {
-  margin: 0 0 8px;
+  margin: 0 0 12px;
+}
+
+.footer-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
 }
 
 footer a {
   color: inherit;
   text-underline-offset: 3px;
+}
+
+.footer-github {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  padding: 7px 11px;
+  font-weight: 850;
+  text-decoration: none;
+}
+
+.footer-github:hover {
+  border-color: var(--ink);
+  background: var(--orange);
 }
 
 @media (max-width: 900px) {
