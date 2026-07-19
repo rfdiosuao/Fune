@@ -49,6 +49,9 @@ type PackMode = "none" | "required" | "optional";
 type Loader = NonNullable<Server["loader"]>;
 type FormMode = "create" | "unlock" | "unlocking" | "edit";
 
+const SERVER_CACHE_KEY = "fune:servers:v1";
+const SERVER_CACHE_MAX_AGE = 10 * 60 * 1000;
+
 type ProbeSuggestion = {
   address: string;
   version: string;
@@ -233,6 +236,30 @@ export default function Home() {
   useEffect(() => {
     let active = true;
 
+    try {
+      const cached = window.sessionStorage.getItem(SERVER_CACHE_KEY);
+      if (cached) {
+        const snapshot = JSON.parse(cached) as {
+          savedAt?: number;
+          servers?: Server[];
+        };
+        if (
+          typeof snapshot.savedAt === "number" &&
+          Date.now() - snapshot.savedAt < SERVER_CACHE_MAX_AGE &&
+          Array.isArray(snapshot.servers)
+        ) {
+          const cachedServers = snapshot.servers;
+          queueMicrotask(() => {
+            if (!active) return;
+            setServers(cachedServers);
+            setIsLoading(false);
+          });
+        }
+      }
+    } catch {
+      // Storage can be unavailable in private browsing; continue with the network.
+    }
+
     async function refreshServers() {
       try {
         const response = await fetch("/api/servers", {
@@ -243,6 +270,14 @@ export default function Home() {
         const data = (await response.json()) as { servers: Server[] };
         if (!active) return;
         setServers(data.servers);
+        try {
+          window.sessionStorage.setItem(
+            SERVER_CACHE_KEY,
+            JSON.stringify({ savedAt: Date.now(), servers: data.servers }),
+          );
+        } catch {
+          // Private browsing or a full storage quota should not block fresh data.
+        }
         setSelectedServer((current) => {
           if (current) {
             return (
@@ -1218,7 +1253,7 @@ export default function Home() {
             <h2 id="server-title">现在有人</h2>
           </div>
           <span className="room-count">
-            {isLoading ? "探测中" : `${servers.length} 个房间`}
+            {isLoading ? "正在打开" : `${servers.length} 个房间`}
           </span>
         </div>
         <p className="section-description">

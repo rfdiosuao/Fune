@@ -183,6 +183,9 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /\^\\\/s\\\/\(\[0-9a-f\]\{16\}\)/);
   assert.match(page, />自动探测</);
   assert.match(page, /fetch\("\/api\/servers"/);
+  assert.match(page, /window\.sessionStorage\.getItem\(SERVER_CACHE_KEY\)/);
+  assert.match(page, /window\.sessionStorage\.setItem/);
+  assert.match(page, /正在打开/);
   assert.match(page, /server\.coverUrl/);
   assert.match(page, /server\.iconUrl/);
   assert.match(page, /className="server-icon"/);
