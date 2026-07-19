@@ -288,12 +288,6 @@ select:focus-visible {
   margin: 5px 0 8px;
   font-size: 30px;
   letter-spacing: -0.06em;
-}
-
-.probe-detail-heading code {
-  color: var(--muted);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
