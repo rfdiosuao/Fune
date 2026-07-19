@@ -20,6 +20,7 @@ type Server = {
   auth: "正版" | "离线";
   note: string;
   version: string;
+  versionAuto?: boolean;
   multiVersion?: boolean;
   minVersion?: string | null;
   maxVersion?: string | null;
@@ -41,10 +42,12 @@ type Server = {
   coverUrl: string | null;
   iconUrl?: string | null;
   coverStatus: "queued" | "generating" | "ready" | "failed";
+  passwordProtected?: boolean;
 };
 
 type PackMode = "none" | "required" | "optional";
 type Loader = NonNullable<Server["loader"]>;
+type FormMode = "create" | "unlock" | "unlocking" | "edit";
 
 type ProbeSuggestion = {
   address: string;
@@ -199,7 +202,15 @@ export default function Home() {
   const [loadError, setLoadError] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [formMode, setFormMode] = useState<FormMode>("create");
+  const [editingServer, setEditingServer] = useState<Server | null>(null);
+  const [managementToken, setManagementToken] = useState<string | null>(null);
+  const [managePassword, setManagePassword] = useState("");
+  const [manageError, setManageError] = useState<string | null>(null);
+  const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
+  const [managementLocked, setManagementLocked] = useState(false);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
   const [shareResult, setShareResult] = useState<{
     id: string;
@@ -270,15 +281,15 @@ export default function Home() {
     if (!showForm) return;
 
     const previousFocus = document.activeElement as HTMLElement | null;
-    const addressInput = modalRef.current?.querySelector<HTMLInputElement>(
-      'input[name="address"]',
+    const initialInput = modalRef.current?.querySelector<HTMLInputElement>(
+      formMode === "unlock" ? 'input[name="managePassword"]' : 'input[name="address"]',
     );
 
     document.body.classList.add("modal-open");
-    window.requestAnimationFrame(() => addressInput?.focus());
+    window.requestAnimationFrame(() => initialInput?.focus());
 
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setShowForm(false);
+      if (event.key === "Escape") closeForm();
     }
 
     document.addEventListener("keydown", closeOnEscape);
@@ -287,7 +298,7 @@ export default function Home() {
       document.removeEventListener("keydown", closeOnEscape);
       previousFocus?.focus();
     };
-  }, [showForm]);
+  }, [showForm, formMode]);
 
   useEffect(() => {
     if (!selectedServer) return;
@@ -309,6 +320,103 @@ export default function Home() {
       previousFocus?.focus();
     };
   }, [selectedServer]);
+
+  function hydrateEditor(server: Server) {
+    setEditingServer(server);
+    setPackMode(server.packMode ?? "required");
+    setMultiVersion(Boolean(server.multiVersion));
+    setMinVersion(server.minVersion ?? "1.8.x");
+    setMaxVersion(server.maxVersion ?? "26.2");
+    setProbeFeedback(null);
+    setSubmitError(null);
+  }
+
+  function closeForm() {
+    setShowForm(false);
+    setFormMode("create");
+    setEditingServer(null);
+    setManagementToken(null);
+    setManagePassword("");
+    setManageError(null);
+    setRemainingAttempts(null);
+    setManagementLocked(false);
+    setSubmitError(null);
+    setProbeFeedback(null);
+  }
+
+  function openCreateForm() {
+    setFormMode("create");
+    setEditingServer(null);
+    setManagementToken(null);
+    setManagePassword("");
+    setManageError(null);
+    setRemainingAttempts(null);
+    setManagementLocked(false);
+    setPackMode("required");
+    setMultiVersion(false);
+    setMinVersion("1.8.x");
+    setMaxVersion("26.2");
+    setSubmitError(null);
+    setProbeFeedback(null);
+    setShowForm(true);
+  }
+
+  async function requestManagementAccess(server: Server, password: string) {
+    setFormMode("unlocking");
+    setManageError(null);
+    setRemainingAttempts(null);
+    try {
+      const response = await fetch(`/api/servers/${server.id}/manage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = (await response.json()) as {
+        token?: string;
+        error?: string;
+        remainingAttempts?: number;
+        lockedUntil?: number;
+      };
+      if (!response.ok || !data.token) {
+        setManagementLocked(response.status === 423);
+        setRemainingAttempts(data.remainingAttempts ?? null);
+        setManageError(data.error || "暂时不能进入这个服的管理界面。");
+        setFormMode("unlock");
+        return;
+      }
+      hydrateEditor(server);
+      setManagementToken(data.token);
+      setManagePassword("");
+      setManagementLocked(false);
+      setFormMode("edit");
+    } catch {
+      setManageError("管理入口暂时没有回应，请稍后再试。");
+      setFormMode("unlock");
+    }
+  }
+
+  function openManagement(server: Server) {
+    setSelectedServer(null);
+    hydrateEditor(server);
+    setManagementToken(null);
+    setManagePassword("");
+    setManageError(null);
+    setRemainingAttempts(null);
+    setManagementLocked(false);
+    setShowForm(true);
+    if (server.passwordProtected) {
+      setFormMode("unlock");
+    } else {
+      setFormMode("unlocking");
+      void requestManagementAccess(server, "");
+    }
+  }
+
+  function submitManagementPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingServer || managementLocked) return;
+    void requestManagementAccess(editingServer, managePassword);
+  }
 
   function copyIp(address: string) {
     navigator.clipboard.writeText(address);
@@ -445,51 +553,108 @@ export default function Home() {
 
     const form = new FormData(event.currentTarget);
     const formElement = event.currentTarget;
+    const isEditing =
+      formMode === "edit" && editingServer !== null && managementToken !== null;
     setSubmitError(null);
     setIsSubmitting(true);
 
     try {
-      const response = await fetch("/api/servers", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          address: String(form.get("address")),
-          packUrl: String(form.get("packUrl")),
-          packMode: String(form.get("packMode") ?? "required"),
-          loader: String(form.get("loader") ?? "unknown"),
-          auth: form.get("auth") === "offline" ? "offline" : "online",
-          note: String(form.get("note")),
-          version: String(form.get("version") ?? "auto"),
-          multiVersion,
-          minVersion: multiVersion ? minVersion : null,
-          maxVersion: multiVersion ? maxVersion : null,
-        }),
-      });
+      const payload = {
+        address: String(form.get("address")),
+        packUrl: String(form.get("packUrl") ?? ""),
+        packMode: String(form.get("packMode") ?? "required"),
+        loader: String(form.get("loader") ?? "unknown"),
+        auth: form.get("auth") === "offline" ? "offline" : "online",
+        note: String(form.get("note")),
+        version: String(form.get("version") ?? "auto"),
+        multiVersion,
+        minVersion: multiVersion ? minVersion : null,
+        maxVersion: multiVersion ? maxVersion : null,
+        ...(isEditing
+          ? { newPassword: String(form.get("newPassword") ?? "") }
+          : { password: String(form.get("password") ?? "") }),
+      };
+      const response = await fetch(
+        isEditing ? `/api/servers/${editingServer!.id}` : "/api/servers",
+        {
+          method: isEditing ? "PUT" : "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(isEditing
+              ? { authorization: `Bearer ${managementToken!}` }
+              : {}),
+          },
+          body: JSON.stringify(payload),
+        },
+      );
       const data = (await response.json()) as {
         server?: Server;
         error?: string;
       };
       if (!response.ok || !data.server) {
-        throw new Error(data.error || "发布失败，请稍后再试。");
+        throw new Error(
+          data.error ||
+            (isEditing ? "修改失败，请稍后再试。" : "发布失败，请稍后再试。"),
+        );
       }
 
-      setServers((current) => [
-        data.server!,
-        ...current.filter((item) => item.id !== data.server!.id),
-      ]);
-      setShowForm(false);
-      setSelectedServer(data.server!);
-      setPackMode("required");
-      setMultiVersion(false);
-      setMinVersion("1.8.x");
-      setMaxVersion("26.2");
+      setServers((current) =>
+        isEditing
+          ? current.map((item) =>
+              item.id === data.server!.id ? data.server! : item,
+            )
+          : [
+              data.server!,
+              ...current.filter((item) => item.id !== data.server!.id),
+            ],
+      );
+      closeForm();
+      setSelectedServer(data.server);
       formElement.reset();
     } catch (error) {
       setSubmitError(
-        error instanceof Error ? error.message : "发布失败，请稍后再试。",
+        error instanceof Error
+          ? error.message
+          : formMode === "edit"
+            ? "修改失败，请稍后再试。"
+            : "发布失败，请稍后再试。",
       );
     } finally {
       setIsSubmitting(false);
+    }
+  }
+
+  async function removeServer() {
+    if (!editingServer || !managementToken || isDeleting) return;
+    const confirmed = window.confirm(
+      `确定删除 ${editingServer.address} 吗？这会同时移除封面和探针记录，无法撤销。`,
+    );
+    if (!confirmed) return;
+    setIsDeleting(true);
+    setSubmitError(null);
+    try {
+      const response = await fetch(`/api/servers/${editingServer.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${managementToken}` },
+      });
+      const data = (await response.json()) as {
+        deleted?: boolean;
+        error?: string;
+      };
+      if (!response.ok || !data.deleted) {
+        throw new Error(data.error || "删除失败，请稍后再试。");
+      }
+      setServers((current) =>
+        current.filter((item) => item.id !== editingServer.id),
+      );
+      setSelectedServer(null);
+      closeForm();
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error ? error.message : "删除失败，请稍后再试。",
+      );
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -508,10 +673,7 @@ export default function Home() {
           aria-controls="publish-dialog"
           aria-expanded={showForm}
           aria-haspopup="dialog"
-          onClick={() => {
-            setProbeFeedback(null);
-            setShowForm(true);
-          }}
+          onClick={openCreateForm}
         >
           <span aria-hidden="true">＋</span>
           丢个服
@@ -548,7 +710,7 @@ export default function Home() {
         <div
           className="modal-backdrop"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowForm(false);
+            if (event.target === event.currentTarget) closeForm();
           }}
         >
           <section
@@ -563,24 +725,101 @@ export default function Home() {
               className="modal-close"
               type="button"
               aria-label="关闭发布窗口"
-              onClick={() => setShowForm(false)}
+              onClick={closeForm}
             >
               ×
             </button>
             <div className="form-heading">
               <div>
-                <span>NEW WORLD</span>
-                <h2 id="publish-title">把坐标发出来</h2>
+                <span>
+                  {formMode === "create"
+                    ? "NEW WORLD"
+                    : formMode === "edit"
+                      ? "OWNER MODE"
+                      : "PASSWORD GATE"}
+                </span>
+                <h2 id="publish-title">
+                  {formMode === "create"
+                    ? "把坐标发出来"
+                    : formMode === "edit"
+                      ? "管理这个服"
+                      : "先证明你是服主"}
+                </h2>
               </div>
-              <p>只填 IP，探针先替你听听这个世界。</p>
+              <p>
+                {formMode === "create"
+                  ? "探针先验服，密码只用来以后修改。"
+                  : formMode === "edit"
+                    ? "改 IP 会重新验证服务器，保存后立即生效。"
+                    : editingServer?.passwordProtected
+                      ? "密码正确后才能修改或删除。"
+                      : "旧服免密，正在打开管理界面。"}
+              </p>
             </div>
-            <form onSubmit={submitServer}>
+            {formMode === "unlock" || formMode === "unlocking" ? (
+              <form className="manage-unlock-form" onSubmit={submitManagementPassword}>
+                <div className="manage-server-chip">
+                  <span aria-hidden="true">?</span>
+                  <div>
+                    <strong>{editingServer?.address}</strong>
+                    <small>
+                      {editingServer?.passwordProtected
+                        ? "受密码保护"
+                        : "旧服 · 免密管理"}
+                    </small>
+                  </div>
+                </div>
+                {formMode === "unlocking" ? (
+                  <p className="manage-wait" role="status">
+                    正在确认管理权限…
+                  </p>
+                ) : managementLocked ? (
+                  <div className="manage-locked" role="alert">
+                    <strong>这个 IP 已被锁住</strong>
+                    <p>{manageError}</p>
+                    <small>24 小时后会自动恢复，换 IP 也不会影响其他玩家浏览。</small>
+                  </div>
+                ) : (
+                  <>
+                    <label className="manage-password-field">
+                      <span>管理密码</span>
+                      <input
+                        name="managePassword"
+                        type="password"
+                        minLength={6}
+                        maxLength={128}
+                        value={managePassword}
+                        onChange={(event) => setManagePassword(event.target.value)}
+                        autoComplete="current-password"
+                        required
+                      />
+                    </label>
+                    {manageError && (
+                      <p className="form-error" role="alert">
+                        {manageError}
+                        {remainingAttempts != null && remainingAttempts > 0
+                          ? ` 还剩 ${remainingAttempts} 次。`
+                          : ""}
+                      </p>
+                    )}
+                    <button className="submit-button" type="submit">
+                      进入管理
+                    </button>
+                  </>
+                )}
+              </form>
+            ) : (
+            <form
+              key={`${formMode}-${editingServer?.id ?? "new"}`}
+              onSubmit={submitServer}
+            >
               <label className="address-field">
                 <span>服务器 IP</span>
                 <div className="address-input-row">
                   <input
                     name="address"
                     placeholder="mc.example.com:25565"
+                    defaultValue={editingServer?.address ?? ""}
                     autoComplete="off"
                     inputMode="url"
                     onChange={() => setProbeFeedback(null)}
@@ -608,7 +847,15 @@ export default function Home() {
               )}
               <label>
                 <span>服务器本体版本</span>
-                <select name="version" defaultValue="auto" required>
+                <select
+                  name="version"
+                  defaultValue={
+                    editingServer?.versionAuto
+                      ? "auto"
+                      : editingServer?.version ?? "auto"
+                  }
+                  required
+                >
                   <option value="auto">自动探测</option>
                   <optgroup label="新版年号">
                     <option value="26.2">26.2（最新正式版）</option>
@@ -686,7 +933,11 @@ export default function Home() {
               </fieldset>
               <label>
                 <span>服务端类型</span>
-                <select name="loader" defaultValue="unknown" required>
+                <select
+                  name="loader"
+                  defaultValue={editingServer?.declaredLoader ?? "unknown"}
+                  required
+                >
                   <option value="unknown">不清楚</option>
                   <option value="vanilla">原版</option>
                   <option value="paper">插件端（Paper / Spigot / Purpur）</option>
@@ -717,6 +968,7 @@ export default function Home() {
                 <input
                   name="packUrl"
                   type="url"
+                  defaultValue={editingServer?.packUrl ?? ""}
                   placeholder={
                     packMode === "none"
                       ? "无需填写"
@@ -735,12 +987,17 @@ export default function Home() {
                     name="auth"
                     type="radio"
                     value="online"
-                    defaultChecked
+                    defaultChecked={!editingServer || editingServer.auth === "正版"}
                   />
                   <span>正版</span>
                 </label>
                 <label className="radio-label">
-                  <input name="auth" type="radio" value="offline" />
+                  <input
+                    name="auth"
+                    type="radio"
+                    value="offline"
+                    defaultChecked={editingServer?.auth === "离线"}
+                  />
                   <span>离线</span>
                 </label>
               </fieldset>
@@ -749,24 +1006,69 @@ export default function Home() {
                 <input
                   name="note"
                   maxLength={36}
+                  defaultValue={editingServer?.note ?? ""}
                   placeholder="今晚八点开荒，来了就开。"
                   autoComplete="off"
                   required
                 />
+              </label>
+              <label className="password-field">
+                <span>
+                  {formMode === "create"
+                    ? "管理密码"
+                    : editingServer?.passwordProtected
+                      ? "修改管理密码"
+                      : "给旧服设置管理密码"}
+                </span>
+                <input
+                  name={formMode === "create" ? "password" : "newPassword"}
+                  type="password"
+                  minLength={6}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  required={formMode === "create"}
+                  placeholder={
+                    formMode === "create" ? "至少 6 个字符" : "留空表示不修改"
+                  }
+                />
+                <small>
+                  {formMode === "create"
+                    ? "以后修改 IP、整合包或删除时要用；本站不显示也无法找回。"
+                    : "设置新密码后，下一次管理要使用新密码。"}
+                </small>
               </label>
               {submitError && (
                 <p className="form-error" role="alert">
                   {submitError}
                 </p>
               )}
-              <button
-                className="submit-button"
-                type="submit"
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? "正在验证服务器…" : "丢上来"}
-              </button>
+              <div className="manage-actions">
+                {formMode === "edit" && (
+                  <button
+                    className="delete-server-button"
+                    type="button"
+                    disabled={isSubmitting || isDeleting}
+                    onClick={() => void removeServer()}
+                  >
+                    {isDeleting ? "正在删除…" : "删除这个服"}
+                  </button>
+                )}
+                <button
+                  className="submit-button"
+                  type="submit"
+                  disabled={isSubmitting || isDeleting}
+                >
+                  {isSubmitting
+                    ? formMode === "edit"
+                      ? "正在保存…"
+                      : "正在验证服务器…"
+                    : formMode === "edit"
+                      ? "保存修改"
+                      : "丢上来"}
+                </button>
+              </div>
             </form>
+            )}
           </section>
         </div>
       )}
@@ -1011,6 +1313,14 @@ export default function Home() {
                       onClick={() => void shareServer(server)}
                     >
                       {shareResult?.id === server.id ? shareResult.text : "分享"}
+                    </button>
+                    <button
+                      className="manage-button"
+                      type="button"
+                      onClick={() => openManagement(server)}
+                      aria-label={`管理 ${server.address}`}
+                    >
+                      管理
                     </button>
                   </div>
                 </div>

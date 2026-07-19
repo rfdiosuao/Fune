@@ -502,6 +502,7 @@ select:focus-visible {
 
 .publish-panel input[type="text"],
 .publish-panel input[type="url"],
+.publish-panel input[type="password"],
 .publish-panel input:not([type]),
 .publish-panel select {
   width: 100%;
@@ -622,10 +623,138 @@ select:focus-visible {
 }
 
 .note-field,
+.password-field,
 .pack-link-field,
 .address-field,
 .probe-feedback {
   grid-column: 1 / -1;
+}
+
+.password-field small {
+  display: block;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.55;
+}
+
+.manage-unlock-form {
+  grid-template-columns: 1fr !important;
+}
+
+.manage-server-chip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 9px;
+  background: #f3ead9;
+  padding: 14px;
+}
+
+.manage-server-chip > span {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: var(--orange);
+  color: var(--ink);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 21px;
+  font-weight: 900;
+}
+
+.manage-server-chip div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.manage-server-chip strong {
+  overflow: hidden;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.manage-server-chip small,
+.manage-wait,
+.manage-locked small {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.manage-password-field,
+.manage-wait,
+.manage-locked,
+.manage-unlock-form .form-error,
+.manage-unlock-form .submit-button {
+  grid-column: 1;
+}
+
+.manage-wait {
+  margin: 0;
+  border-left: 3px solid var(--orange);
+  padding: 4px 0 4px 11px;
+}
+
+.manage-locked {
+  border: 2px solid #a93b2c;
+  border-radius: 8px;
+  background: #ffe0d7;
+  color: #782719;
+  padding: 15px;
+}
+
+.manage-locked strong {
+  font-size: 15px;
+}
+
+.manage-locked p {
+  margin: 7px 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.manage-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.manage-actions .submit-button {
+  grid-column: auto;
+}
+
+.delete-server-button {
+  min-height: 46px;
+  border: 2px solid #8d2d20;
+  border-radius: 6px;
+  background: transparent;
+  color: #8d2d20;
+  cursor: pointer;
+  padding: 0 17px;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.delete-server-button:hover:not(:disabled) {
+  background: #8d2d20;
+  color: white;
+}
+
+.delete-server-button:disabled {
+  cursor: wait;
+  opacity: 0.58;
 }
 
 .address-input-row {
@@ -963,6 +1092,11 @@ select:focus-visible {
   color: var(--ink);
 }
 
+.address-row .manage-button {
+  background: #f3ead9;
+  color: var(--ink);
+}
+
 .address-row button:hover {
   background: var(--orange);
   color: var(--ink);
@@ -1285,8 +1419,10 @@ footer a {
   }
 
   .note-field,
+  .password-field,
   .version-compatibility,
-  .submit-button {
+  .submit-button,
+  .manage-actions {
     grid-column: 1;
   }
 
@@ -1301,6 +1437,16 @@ footer a {
   .submit-button {
     width: 100%;
     min-height: 52px;
+  }
+
+  .manage-actions {
+    align-items: stretch;
+    flex-direction: column-reverse;
+  }
+
+  .delete-server-button {
+    width: 100%;
+    min-height: 50px;
   }
 
   .server-list {

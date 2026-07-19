@@ -136,7 +136,7 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /role="dialog"/);
   assert.match(page, /aria-modal="true"/);
   assert.match(page, /closeOnEscape/);
-  assert.match(page, /select name="version"/);
+  assert.match(page, /name="version"/);
   assert.match(page, /26\.2（最新正式版）/);
   assert.match(page, /服务器本体版本/);
   assert.match(page, /Via 多版本可进/);
@@ -145,7 +145,7 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /multiVersionDetected/);
   assert.match(page, /公开兼容/);
   assert.match(page, /VIA /);
-  assert.match(page, /select name="loader"/);
+  assert.match(page, /name="loader"/);
   assert.match(page, /NeoForge/);
   assert.match(page, /name="packMode"/);
   assert.match(page, /无需整合包/);
@@ -160,7 +160,17 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /SRV 自动寻址/);
   assert.match(page, /只读取服务器主动公开的信息，不模拟玩家登录/);
   assert.match(page, /把坐标发出来/);
-  assert.match(page, /探针先替你听听这个世界/);
+  assert.match(page, /探针先验服/);
+  assert.match(page, /form\.get\("password"\)/);
+  assert.match(page, /管理密码/);
+  assert.match(page, /先证明你是服主/);
+  assert.match(page, /requestManagementAccess/);
+  assert.match(page, /\/manage`/);
+  assert.match(page, /method: isEditing \? "PUT" : "POST"/);
+  assert.match(page, /method: "DELETE"/);
+  assert.match(page, /删除这个服/);
+  assert.match(page, /remainingAttempts/);
+  assert.match(page, /managementLocked/);
   assert.doesNotMatch(page, /把门打开/);
   assert.match(page, /shareServer/);
   assert.match(page, /navigator\.share/);
@@ -178,6 +188,7 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.doesNotMatch(page, /hero-fune-\d+\.avif/);
   assert.match(nginx, /location ~ "\^\/s\/\[0-9a-f\]\{16\}/);
   assert.match(nginx, /proxy_pass http:\/\/127\.0\.0\.1:18794/);
+  assert.match(nginx, /limit_except GET POST PUT DELETE/);
   assert.match(service, /-g www-data -m 0710 \/var\/lib\/fune/);
   assert.match(service, /-g www-data -m 0750 \/var\/lib\/fune\/covers/);
   assert.ok(compatiblePoster.size < 300_000);
