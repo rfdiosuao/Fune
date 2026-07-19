@@ -1194,9 +1194,19 @@ export default function Home() {
                 专属链接 /s/{selectedServer.id.slice(0, 6)}…
               </a>
             </div>
-            <p className="probe-privacy-note">
-              只读取服务器主动公开的信息，不模拟玩家登录。
-            </p>
+            <div className="probe-detail-footer">
+              <p className="probe-privacy-note">
+                只读取服务器主动公开的信息，不模拟玩家登录。
+              </p>
+              <button
+                className="probe-manage-link"
+                type="button"
+                onClick={() => openManagement(selectedServer)}
+                aria-label={`服主管理 ${selectedServer.address}`}
+              >
+                服主管理
+              </button>
+            </div>
           </section>
         </div>
       )}
@@ -1313,14 +1323,6 @@ export default function Home() {
                       onClick={() => void shareServer(server)}
                     >
                       {shareResult?.id === server.id ? shareResult.text : "分享"}
-                    </button>
-                    <button
-                      className="manage-button"
-                      type="button"
-                      onClick={() => openManagement(server)}
-                      aria-label={`管理 ${server.address}`}
-                    >
-                      管理
                     </button>
                   </div>
                 </div>
