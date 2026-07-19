@@ -142,6 +142,7 @@ a {
 .address-row button:focus-visible,
 .probe-summary:focus-visible,
 .probe-share-row button:focus-visible,
+.probe-manage-link:focus-visible,
 .quick-share-button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -411,10 +412,41 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+.probe-detail-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 18px;
+}
+
 .probe-privacy-note {
-  margin: 18px 0 0;
+  flex: 1;
+  margin: 0;
   border-left: 3px solid var(--orange);
   padding-left: 10px;
+}
+
+.probe-manage-link {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 8px 2px 2px 8px;
+  font-size: 9px;
+  font-weight: 750;
+  opacity: 0.5;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: color 140ms ease, opacity 140ms ease, text-decoration-color 140ms ease;
+}
+
+.probe-manage-link:hover {
+  color: var(--ink);
+  opacity: 0.82;
+  text-decoration-color: currentColor;
 }
 
 @keyframes backdrop-in {
@@ -1089,11 +1121,6 @@ select:focus-visible {
 
 .address-row .quick-share-button {
   background: var(--orange);
-  color: var(--ink);
-}
-
-.address-row .manage-button {
-  background: #f3ead9;
   color: var(--ink);
 }
 

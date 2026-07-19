@@ -166,6 +166,9 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(page, /先证明你是服主/);
   assert.match(page, /requestManagementAccess/);
   assert.match(page, /\/manage`/);
+  assert.match(page, /className="probe-manage-link"/);
+  assert.match(page, /openManagement\(selectedServer\)/);
+  assert.doesNotMatch(page, /className="manage-button"/);
   assert.match(page, /method: isEditing \? "PUT" : "POST"/);
   assert.match(page, /method: "DELETE"/);
   assert.match(page, /删除这个服/);
