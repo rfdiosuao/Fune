@@ -1120,8 +1120,6 @@ export default function Home() {
           >
             GitHub · 开源代码 <span aria-hidden="true">↗</span>
           </a>
-          <span aria-hidden="true">/</span>
-          <a href="/sitemap.xml">站点地图</a>
         </nav>
       </footer>
     </main>

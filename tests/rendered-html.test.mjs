@@ -52,6 +52,7 @@ test("服务器端渲染服呢首页", async () => {
   assert.match(html, /连续离线 48 小时/);
   assert.match(html, /https:\/\/github\.com\/rfdiosuao\/Fune/);
   assert.match(html, /GitHub · 开源代码/);
+  assert.doesNotMatch(html, />站点地图</);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape/);
 });
 
