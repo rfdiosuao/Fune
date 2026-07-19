@@ -1,7 +1,20 @@
 {
-  "name": "site-creator-vinext-starter",
+  "name": "fune",
   "version": "0.1.0",
   "private": true,
+  "description": "服呢：免登录的 Minecraft Java 服务器列表与在线 IP 探针",
+  "license": "MIT",
+  "homepage": "https://fune.heang.top",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rfdiosuao/Fune.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rfdiosuao/Fune/issues"
+  },
+  "overrides": {
+    "postcss": "8.5.19"
+  },
   "engines": {
     "node": ">=22.13.0"
   },
@@ -17,7 +30,7 @@
   },
   "dependencies": {
     "drizzle-orm": "0.45.2",
-    "next": "16.2.6",
+    "next": "16.2.10",
     "react": "19.2.6",
     "react-dom": "19.2.6"
   },

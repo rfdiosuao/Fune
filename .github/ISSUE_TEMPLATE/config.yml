@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 在线体验
+    url: https://fune.heang.top
+    about: 先确认问题是否也出现在当前线上版本。
+  - name: 私密安全报告
+    url: https://github.com/rfdiosuao/Fune/security/advisories/new
+    about: 漏洞和敏感安全问题请勿公开提交。

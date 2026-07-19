@@ -932,6 +932,8 @@ export default function Home() {
               aria-label={`${server.address} Minecraft 服务器`}
             >
               <div className="server-cover">
+                {/* Dynamic generated covers are already resized and cached at the edge. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   className={server.coverUrl ? "generated-cover" : undefined}
                   src={server.coverUrl ?? "/hero-fune-share.jpg?v=3"}
@@ -947,6 +949,8 @@ export default function Home() {
                 />
                 <div className="cover-shade" aria-hidden="true" />
                 {server.iconUrl && (
+                  // The 64x64 server icon must stay unscaled and pixel-perfect.
+                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     className="server-icon"
                     src={server.iconUrl}
