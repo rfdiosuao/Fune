@@ -1132,8 +1132,7 @@ export default function Home() {
             </button>
             <div className="probe-detail-heading">
               <span>PROBE 2.0</span>
-              <h2 id="probe-detail-title">世界回声</h2>
-              <code>{selectedServer.address}</code>
+              <h2 id="probe-detail-title">{selectedServer.address}</h2>
             </div>
             <div className="probe-detail-hero">
               <div>
