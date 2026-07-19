@@ -193,6 +193,11 @@ class PublishTests(unittest.TestCase):
         self.cover_patch = mock.patch.object(fune_api, "COVER_DIR", root / "covers")
         self.db_patch.start()
         self.cover_patch.start()
+        self.password_iterations_patch = mock.patch.object(
+            fune_api, "PASSWORD_HASH_ITERATIONS", 100_000
+        )
+        self.password_iterations_patch.start()
+        fune_api.MANAGEMENT_SESSIONS.clear()
         fune_api.init_storage()
         self.payload = {
             "address": "mc.example.com",
@@ -202,9 +207,12 @@ class PublishTests(unittest.TestCase):
             "auth": "online",
             "note": "今晚一起开荒",
             "version": "auto",
+            "password": "owner-pass-123",
         }
 
     def tearDown(self):
+        fune_api.MANAGEMENT_SESSIONS.clear()
+        self.password_iterations_patch.stop()
         self.cover_patch.stop()
         self.db_patch.stop()
         self.temporary_directory.cleanup()
@@ -214,13 +222,30 @@ class PublishTests(unittest.TestCase):
             connection.execute("ALTER TABLE servers DROP COLUMN multi_version")
             connection.execute("ALTER TABLE servers DROP COLUMN min_version")
             connection.execute("ALTER TABLE servers DROP COLUMN max_version")
+            connection.execute("ALTER TABLE servers DROP COLUMN password_hash")
         fune_api.init_storage()
         with fune_api.connect_db() as connection:
             columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(servers)").fetchall()
             }
-        self.assertTrue({"multi_version", "min_version", "max_version"} <= columns)
+            tables = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+        self.assertTrue(
+            {"multi_version", "min_version", "max_version", "password_hash"}
+            <= columns
+        )
+        self.assertIn("management_failures", tables)
+
+    @mock.patch.object(fune_api, "check_rate_limit")
+    def test_new_server_requires_management_password(self, _rate):
+        self.payload.pop("password")
+        with self.assertRaisesRegex(fune_api.ValidationError, "设置管理密码"):
+            fune_api.create_server(self.payload, "198.51.100.4")
 
     @mock.patch.object(fune_api, "check_rate_limit")
     @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
@@ -263,8 +288,140 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(server["latencyMs"], 42)
         self.assertEqual(server["protocol"], 767)
         self.assertEqual(server["availability24h"], 100.0)
+        self.assertTrue(server["passwordProtected"])
+        self.assertNotIn("password", server)
+        self.assertNotIn("password_hash", server)
+        with fune_api.connect_db() as connection:
+            stored_hash = connection.execute(
+                "SELECT password_hash FROM servers WHERE id = ?", (server["id"],)
+            ).fetchone()[0]
+        self.assertNotEqual(stored_hash, self.payload["password"])
+        self.assertTrue(
+            fune_api.verify_management_password(self.payload["password"], stored_hash)
+        )
         ping.assert_called_once_with("mc.example.com", 25565, PUBLIC_ENDPOINT)
         queue_put.assert_called_once_with(server["id"])
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={"players": 2, "maxPlayers": 12, "version": "1.21.1"},
+    )
+    def test_three_wrong_passwords_lock_only_that_ip(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        server = fune_api.create_server(self.payload, "198.51.100.12")
+        for remaining in (2, 1):
+            with self.assertRaises(fune_api.ApiError) as raised:
+                fune_api.authenticate_management(
+                    server["id"], "wrong-password", "203.0.113.10"
+                )
+            self.assertEqual(raised.exception.status, 401)
+            self.assertEqual(
+                raised.exception.details["remainingAttempts"], remaining
+            )
+        with self.assertRaises(fune_api.ApiError) as locked:
+            fune_api.authenticate_management(
+                server["id"], "wrong-password", "203.0.113.10"
+            )
+        self.assertEqual(locked.exception.status, 423)
+        self.assertEqual(locked.exception.details["remainingAttempts"], 0)
+        with self.assertRaises(fune_api.ApiError) as still_locked:
+            fune_api.authenticate_management(
+                server["id"], self.payload["password"], "203.0.113.10"
+            )
+        self.assertEqual(still_locked.exception.status, 423)
+
+        access = fune_api.authenticate_management(
+            server["id"], self.payload["password"], "203.0.113.11"
+        )
+        fune_api.require_management_session(
+            server["id"], "203.0.113.11", str(access["token"])
+        )
+        with self.assertRaises(fune_api.ApiError) as wrong_ip:
+            fune_api.require_management_session(
+                server["id"], "203.0.113.99", str(access["token"])
+            )
+        self.assertEqual(wrong_ip.exception.status, 403)
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={"players": 2, "maxPlayers": 12, "version": "1.21.1"},
+    )
+    def test_legacy_server_stays_passwordless(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        server = fune_api.create_server(self.payload, "198.51.100.13")
+        with fune_api.connect_db() as connection:
+            connection.execute(
+                "UPDATE servers SET password_hash = NULL WHERE id = ?",
+                (server["id"],),
+            )
+        legacy = fune_api.get_server_payload(server["id"])
+        self.assertIsNotNone(legacy)
+        assert legacy is not None
+        self.assertFalse(legacy["passwordProtected"])
+        access = fune_api.authenticate_management(server["id"], "", "203.0.113.12")
+        self.assertTrue(access["legacy"])
+        fune_api.require_management_session(
+            server["id"], "203.0.113.12", str(access["token"])
+        )
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT)
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={
+            "players": 5,
+            "maxPlayers": 30,
+            "version": "1.21.11",
+            "latencyMs": 31,
+            "probeTarget": "new.example.com:25565",
+        },
+    )
+    def test_owner_can_change_ip_password_and_delete(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        server = fune_api.create_server(self.payload, "198.51.100.14")
+        access = fune_api.authenticate_management(
+            server["id"], self.payload["password"], "203.0.113.13"
+        )
+        updated_payload = {
+            **self.payload,
+            "address": "new.example.com",
+            "note": "新地址继续开荒",
+            "newPassword": "new-owner-pass-456",
+        }
+        updated = fune_api.update_server(
+            server["id"],
+            updated_payload,
+            "203.0.113.13",
+            str(access["token"]),
+        )
+        self.assertEqual(updated["address"], "new.example.com")
+        self.assertEqual(updated["note"], "新地址继续开荒")
+        self.assertEqual(updated["players"], 5)
+        with self.assertRaises(fune_api.ApiError):
+            fune_api.require_management_session(
+                server["id"], "203.0.113.13", str(access["token"])
+            )
+
+        new_access = fune_api.authenticate_management(
+            server["id"], "new-owner-pass-456", "203.0.113.13"
+        )
+        fune_api.delete_server(
+            server["id"], "203.0.113.13", str(new_access["token"])
+        )
+        self.assertIsNone(fune_api.get_server(server["id"]))
 
     @mock.patch.object(fune_api.COVER_QUEUE, "put")
     @mock.patch.object(fune_api, "check_rate_limit")

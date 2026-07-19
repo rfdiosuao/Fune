@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 import html
 import ipaddress
 import json
@@ -15,6 +17,7 @@ import re
 import socket
 import sqlite3
 import struct
+import secrets
 import threading
 import time
 import uuid
@@ -58,6 +61,13 @@ MAX_BODY_BYTES = 16_384
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_ICON_BYTES = 128 * 1024
 MAX_DAILY_COVERS = int(os.environ.get("FUNE_MAX_DAILY_COVERS", "60"))
+PASSWORD_MIN_LENGTH = 6
+PASSWORD_MAX_LENGTH = 128
+PASSWORD_HASH_ITERATIONS = 310_000
+MANAGEMENT_MAX_FAILURES = 3
+MANAGEMENT_FAILURE_WINDOW_SECONDS = 60 * 60
+MANAGEMENT_LOCKOUT_SECONDS = 24 * 60 * 60
+MANAGEMENT_SESSION_TTL_SECONDS = 15 * 60
 ALLOWED_VERSIONS = {
     "auto",
     "26.2",
@@ -175,9 +185,23 @@ PUBLISH_PROBE_SLOTS = threading.BoundedSemaphore(8)
 RATE_HISTORY: dict[str, deque[float]] = defaultdict(deque)
 INSPECT_RATE_HISTORY: dict[str, deque[float]] = defaultdict(deque)
 RATE_LOCK = threading.Lock()
+MANAGEMENT_SESSIONS: dict[str, tuple[str, str, float]] = {}
+MANAGEMENT_LOCK = threading.Lock()
 
 
-class ValidationError(ValueError):
+class ApiError(ValueError):
+    def __init__(
+        self,
+        message: str,
+        status: int = 400,
+        details: dict[str, object] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.details = details or {}
+
+
+class ValidationError(ApiError):
     pass
 
 
@@ -187,6 +211,63 @@ def utc_now() -> datetime:
 
 def iso_now() -> str:
     return utc_now().isoformat(timespec="seconds")
+
+
+def validate_management_password(raw: object, required: bool = True) -> str:
+    if not isinstance(raw, str):
+        raise ValidationError("管理密码格式不正确。")
+    if not raw:
+        if required:
+            raise ValidationError("请设置管理密码。")
+        return ""
+    if raw.isspace() or not PASSWORD_MIN_LENGTH <= len(raw) <= PASSWORD_MAX_LENGTH:
+        raise ValidationError(
+            f"管理密码需要 {PASSWORD_MIN_LENGTH} 到 {PASSWORD_MAX_LENGTH} 个字符。"
+        )
+    return raw
+
+
+def hash_management_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    derived = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        PASSWORD_HASH_ITERATIONS,
+    )
+    return "$".join(
+        (
+            "pbkdf2_sha256",
+            str(PASSWORD_HASH_ITERATIONS),
+            base64.urlsafe_b64encode(salt).decode("ascii").rstrip("="),
+            base64.urlsafe_b64encode(derived).decode("ascii").rstrip("="),
+        )
+    )
+
+
+def verify_management_password(password: str, encoded: str) -> bool:
+    try:
+        algorithm, iterations_raw, salt_raw, digest_raw = encoded.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        iterations = int(iterations_raw)
+        if not 100_000 <= iterations <= 1_000_000:
+            return False
+        salt = base64.urlsafe_b64decode(salt_raw + "=" * (-len(salt_raw) % 4))
+        expected = base64.urlsafe_b64decode(
+            digest_raw + "=" * (-len(digest_raw) % 4)
+        )
+        actual = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt, iterations
+        )
+    except (ValueError, TypeError, binascii.Error):
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+def client_key(client: str) -> str:
+    normalized = client.strip().lower()[:128] or "unknown"
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 def connect_db() -> sqlite3.Connection:
@@ -233,7 +314,8 @@ def init_storage() -> None:
                 offline_since TEXT,
                 last_online_at TEXT,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                password_hash TEXT
             )
             """
         )
@@ -260,6 +342,7 @@ def init_storage() -> None:
             "multi_version": "INTEGER NOT NULL DEFAULT 0",
             "min_version": "TEXT",
             "max_version": "TEXT",
+            "password_hash": "TEXT",
         }
         for column, definition in migrations.items():
             if column not in columns:
@@ -286,6 +369,23 @@ def init_storage() -> None:
         )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_probe_samples_time ON probe_samples(checked_at)"
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS management_failures (
+                server_id TEXT NOT NULL,
+                client_key TEXT NOT NULL,
+                failed_count INTEGER NOT NULL DEFAULT 0,
+                window_started_at INTEGER NOT NULL,
+                locked_until INTEGER,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (server_id, client_key),
+                FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_management_failures_lock ON management_failures(locked_until)"
         )
 
 
@@ -431,6 +531,50 @@ def validate_note(raw: str) -> str:
     return value
 
 
+def validate_server_fields(payload: dict[str, object]) -> dict[str, object]:
+    host, port, address = parse_address(str(payload.get("address", "")))
+    pack_mode = str(payload.get("packMode", "required"))
+    if pack_mode not in ALLOWED_PACK_MODES:
+        raise ValidationError("整合包要求不正确。")
+    pack_url = (
+        ""
+        if pack_mode == "none"
+        else validate_pack_url(str(payload.get("packUrl", "")))
+    )
+    loader = str(payload.get("loader", "unknown"))
+    if loader not in ALLOWED_LOADERS:
+        raise ValidationError("服务端类型不正确。")
+    note = validate_note(str(payload.get("note", "")))
+    auth = str(payload.get("auth", "online"))
+    if auth not in {"online", "offline"}:
+        raise ValidationError("登录方式不正确。")
+    selected_version = str(payload.get("version", "auto"))
+    if selected_version not in ALLOWED_VERSIONS:
+        raise ValidationError("游戏版本不在可选范围内。")
+    multi_version = payload.get("multiVersion", False)
+    if not isinstance(multi_version, bool):
+        raise ValidationError("多版本设置不正确。")
+    min_version, max_version = validate_version_range(
+        multi_version,
+        payload.get("minVersion"),
+        payload.get("maxVersion"),
+    )
+    return {
+        "host": host,
+        "port": port,
+        "address": address,
+        "pack_mode": pack_mode,
+        "pack_url": pack_url,
+        "loader": loader,
+        "note": note,
+        "auth": auth,
+        "selected_version": selected_version,
+        "multi_version": multi_version,
+        "min_version": min_version,
+        "max_version": max_version,
+    }
+
+
 def check_rate_limit(client: str) -> None:
     now = time.monotonic()
     with RATE_LOCK:
@@ -503,6 +647,7 @@ def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
         "auth": "正版" if row["auth"] == "online" else "离线",
         "note": row["note"],
         "version": row["version"],
+        "versionAuto": bool(row["version_auto"]),
         "multiVersion": bool(row["multi_version"]),
         "minVersion": row["min_version"],
         "maxVersion": row["max_version"],
@@ -523,6 +668,7 @@ def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
         if cover_ready and cover_path.is_file()
         else None,
         "iconUrl": icon_url,
+        "passwordProtected": bool(row["password_hash"]),
     }
 
 
@@ -531,6 +677,156 @@ def get_server(server_id: str) -> sqlite3.Row | None:
         return connection.execute(
             "SELECT * FROM servers WHERE id = ?", (server_id,)
         ).fetchone()
+
+
+def issue_management_session(server_id: str, client: str) -> tuple[str, int]:
+    token = secrets.token_urlsafe(32)
+    token_digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+    now = time.monotonic()
+    expires_at = now + MANAGEMENT_SESSION_TTL_SECONDS
+    fingerprint = client_key(client)
+    with MANAGEMENT_LOCK:
+        expired = [
+            digest
+            for digest, (_server, _client, expiry) in MANAGEMENT_SESSIONS.items()
+            if expiry <= now
+        ]
+        for digest in expired:
+            MANAGEMENT_SESSIONS.pop(digest, None)
+        MANAGEMENT_SESSIONS[token_digest] = (server_id, fingerprint, expires_at)
+    return token, MANAGEMENT_SESSION_TTL_SECONDS
+
+
+def require_management_session(server_id: str, client: str, token: str) -> None:
+    if not token or len(token) > 256:
+        raise ApiError("管理凭证已失效，请重新验证。", status=401)
+    token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = time.monotonic()
+    with MANAGEMENT_LOCK:
+        session = MANAGEMENT_SESSIONS.get(token_digest)
+        if session is None:
+            raise ApiError("管理凭证已失效，请重新验证。", status=401)
+        session_server, session_client, expires_at = session
+        if expires_at <= now:
+            MANAGEMENT_SESSIONS.pop(token_digest, None)
+            raise ApiError("管理凭证已过期，请重新验证。", status=401)
+        if session_server != server_id or session_client != client_key(client):
+            raise ApiError("管理凭证与当前服务器不匹配。", status=403)
+
+
+def revoke_management_sessions(server_id: str) -> None:
+    with MANAGEMENT_LOCK:
+        revoked = [
+            digest
+            for digest, (session_server, _client, _expiry) in MANAGEMENT_SESSIONS.items()
+            if session_server == server_id
+        ]
+        for digest in revoked:
+            MANAGEMENT_SESSIONS.pop(digest, None)
+
+
+def authenticate_management(
+    server_id: str, password: object, client: str
+) -> dict[str, object]:
+    fingerprint = client_key(client)
+    now = int(time.time())
+    with connect_db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        server = connection.execute(
+            "SELECT password_hash FROM servers WHERE id = ?", (server_id,)
+        ).fetchone()
+        if server is None:
+            raise ApiError("这个服已经不在了。", status=404)
+
+        encoded = server["password_hash"]
+        if not encoded:
+            connection.execute(
+                "DELETE FROM management_failures WHERE server_id = ? AND client_key = ?",
+                (server_id, fingerprint),
+            )
+            token, expires_in = issue_management_session(server_id, client)
+            return {
+                "token": token,
+                "expiresIn": expires_in,
+                "legacy": True,
+            }
+
+        failure = connection.execute(
+            """
+            SELECT failed_count, window_started_at, locked_until
+            FROM management_failures
+            WHERE server_id = ? AND client_key = ?
+            """,
+            (server_id, fingerprint),
+        ).fetchone()
+        if failure is not None and int(failure["locked_until"] or 0) > now:
+            locked_until = int(failure["locked_until"])
+            raise ApiError(
+                "这个 IP 已因连续输错密码被锁定 24 小时。",
+                status=423,
+                details={"lockedUntil": locked_until},
+            )
+
+        supplied = password if isinstance(password, str) else ""
+        if verify_management_password(supplied, str(encoded)):
+            connection.execute(
+                "DELETE FROM management_failures WHERE server_id = ? AND client_key = ?",
+                (server_id, fingerprint),
+            )
+            token, expires_in = issue_management_session(server_id, client)
+            return {
+                "token": token,
+                "expiresIn": expires_in,
+                "legacy": False,
+            }
+
+        failed_count = 0
+        window_started_at = now
+        if failure is not None:
+            stored_window = int(failure["window_started_at"])
+            if now - stored_window <= MANAGEMENT_FAILURE_WINDOW_SECONDS:
+                failed_count = int(failure["failed_count"])
+                window_started_at = stored_window
+        failed_count += 1
+        locked_until = (
+            now + MANAGEMENT_LOCKOUT_SECONDS
+            if failed_count >= MANAGEMENT_MAX_FAILURES
+            else None
+        )
+        connection.execute(
+            """
+            INSERT INTO management_failures (
+                server_id, client_key, failed_count, window_started_at,
+                locked_until, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(server_id, client_key) DO UPDATE SET
+                failed_count = excluded.failed_count,
+                window_started_at = excluded.window_started_at,
+                locked_until = excluded.locked_until,
+                updated_at = excluded.updated_at
+            """,
+            (
+                server_id,
+                fingerprint,
+                failed_count,
+                window_started_at,
+                locked_until,
+                now,
+            ),
+        )
+        connection.commit()
+        remaining = max(0, MANAGEMENT_MAX_FAILURES - failed_count)
+        if locked_until is not None:
+            raise ApiError(
+                "密码已连续输错 3 次，这个 IP 将被锁定 24 小时。",
+                status=423,
+                details={"remainingAttempts": 0, "lockedUntil": locked_until},
+            )
+        raise ApiError(
+            "管理密码不正确。",
+            status=401,
+            details={"remainingAttempts": remaining},
+        )
 
 
 def list_servers() -> list[dict[str, object]]:
@@ -1503,33 +1799,21 @@ def inspect_server(payload: dict[str, object], client: str) -> dict[str, object]
 
 def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     check_rate_limit(client)
-    host, port, address = parse_address(str(payload.get("address", "")))
-    pack_mode = str(payload.get("packMode", "required"))
-    if pack_mode not in ALLOWED_PACK_MODES:
-        raise ValidationError("整合包要求不正确。")
-    pack_url = (
-        ""
-        if pack_mode == "none"
-        else validate_pack_url(str(payload.get("packUrl", "")))
-    )
-    loader = str(payload.get("loader", "unknown"))
-    if loader not in ALLOWED_LOADERS:
-        raise ValidationError("服务端类型不正确。")
-    note = validate_note(str(payload.get("note", "")))
-    auth = str(payload.get("auth", "online"))
-    if auth not in {"online", "offline"}:
-        raise ValidationError("登录方式不正确。")
-    selected_version = str(payload.get("version", "auto"))
-    if selected_version not in ALLOWED_VERSIONS:
-        raise ValidationError("游戏版本不在可选范围内。")
-    multi_version_value = payload.get("multiVersion", False)
-    if not isinstance(multi_version_value, bool):
-        raise ValidationError("多版本设置不正确。")
-    min_version, max_version = validate_version_range(
-        multi_version_value,
-        payload.get("minVersion"),
-        payload.get("maxVersion"),
-    )
+    fields = validate_server_fields(payload)
+    host = str(fields["host"])
+    port = int(fields["port"])
+    address = str(fields["address"])
+    pack_mode = str(fields["pack_mode"])
+    pack_url = str(fields["pack_url"])
+    loader = str(fields["loader"])
+    note = str(fields["note"])
+    auth = str(fields["auth"])
+    selected_version = str(fields["selected_version"])
+    multi_version_value = bool(fields["multi_version"])
+    min_version = fields["min_version"]
+    max_version = fields["max_version"]
+    password = validate_management_password(payload.get("password", ""))
+    password_hash = hash_management_password(password)
 
     with connect_db() as connection:
         duplicate = connection.execute(
@@ -1581,14 +1865,14 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                     max_version, players, max_players, protocol, latency_ms,
                     detected_loader, loader_confidence, mod_count, srv_used,
                     probe_target, status, cover_status, last_online_at, created_at,
-                    updated_at
+                    updated_at, password_hash
                 ) VALUES (
                     :id, :address, :host, :port, :pack_url, :pack_mode, :loader,
                     :auth, :note, :version, :version_auto, :multi_version,
                     :min_version, :max_version, :players, :max_players, :protocol,
                     :latency_ms, :detected_loader, :loader_confidence, :mod_count,
                     :srv_used, :probe_target, 'online', :cover_status,
-                    :last_online_at, :created_at, :updated_at
+                    :last_online_at, :created_at, :updated_at, :password_hash
                 )
                 """,
                 {
@@ -1621,6 +1905,7 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                     "last_online_at": now,
                     "created_at": now,
                     "updated_at": now,
+                    "password_hash": password_hash,
                 },
             )
             record_probe_sample(
@@ -1641,8 +1926,187 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
     return row_to_payload(row)
 
 
+def update_server(
+    server_id: str,
+    payload: dict[str, object],
+    client: str,
+    management_token: str,
+) -> dict[str, object]:
+    require_management_session(server_id, client, management_token)
+    current = get_server(server_id)
+    if current is None:
+        raise ApiError("这个服已经不在了。", status=404)
+
+    fields = validate_server_fields(payload)
+    host = str(fields["host"])
+    port = int(fields["port"])
+    address = str(fields["address"])
+    selected_version = str(fields["selected_version"])
+    new_password = validate_management_password(
+        payload.get("newPassword", ""), required=False
+    )
+    password_hash = (
+        hash_management_password(new_password)
+        if new_password
+        else current["password_hash"]
+    )
+    address_changed = address.casefold() != str(current["address"]).casefold()
+
+    with connect_db() as connection:
+        duplicate = connection.execute(
+            "SELECT 1 FROM servers WHERE address = ? AND id <> ?",
+            (address, server_id),
+        ).fetchone()
+    if duplicate is not None:
+        raise ValidationError("这个服务器已经在这里了。")
+
+    probe_result: dict[str, object] | None = None
+    if address_changed:
+        endpoint = resolve_minecraft_endpoint(host, port)
+        if not PUBLISH_PROBE_SLOTS.acquire(blocking=False):
+            raise ValidationError("现在探测的人有点多，过一会儿再试。")
+        try:
+            probe_result = ping_minecraft(host, port, endpoint)
+        except (ConnectionError, OSError, ValueError) as error:
+            LOGGER.info(
+                "management probe rejected id=%s host=%s port=%s reason=%s",
+                server_id,
+                host,
+                port,
+                type(error).__name__,
+            )
+            raise ValidationError(
+                "新 IP 没有检测到可加入的 Minecraft Java 服务器，原配置没有改动。"
+            ) from error
+        finally:
+            PUBLISH_PROBE_SLOTS.release()
+
+    now = iso_now()
+    version = (
+        str(probe_result["version"])
+        if selected_version == "auto" and probe_result is not None
+        else str(current["version"])
+        if selected_version == "auto"
+        else selected_version
+    )
+    parameters: dict[str, object] = {
+        "id": server_id,
+        "address": address,
+        "host": host,
+        "port": port,
+        "pack_url": fields["pack_url"],
+        "pack_mode": fields["pack_mode"],
+        "loader": fields["loader"],
+        "auth": fields["auth"],
+        "note": fields["note"],
+        "version": version,
+        "version_auto": 1 if selected_version == "auto" else 0,
+        "multi_version": 1 if fields["multi_version"] else 0,
+        "min_version": fields["min_version"],
+        "max_version": fields["max_version"],
+        "password_hash": password_hash,
+        "updated_at": now,
+    }
+    try:
+        with connect_db() as connection:
+            if probe_result is None:
+                connection.execute(
+                    """
+                    UPDATE servers SET
+                        address = :address, host = :host, port = :port,
+                        pack_url = :pack_url, pack_mode = :pack_mode,
+                        loader = :loader, auth = :auth, note = :note,
+                        version = :version, version_auto = :version_auto,
+                        multi_version = :multi_version,
+                        min_version = :min_version, max_version = :max_version,
+                        password_hash = :password_hash, cover_status = 'queued',
+                        updated_at = :updated_at
+                    WHERE id = :id
+                    """,
+                    parameters,
+                )
+            else:
+                parameters.update(
+                    {
+                        "players": probe_result["players"],
+                        "max_players": probe_result["maxPlayers"],
+                        "protocol": probe_result.get("protocol"),
+                        "latency_ms": probe_result.get("latencyMs"),
+                        "detected_loader": probe_result.get("loader", "unknown"),
+                        "loader_confidence": probe_result.get(
+                            "loaderConfidence", "unknown"
+                        ),
+                        "mod_count": probe_result.get("modCount"),
+                        "srv_used": 1 if probe_result.get("srvUsed") else 0,
+                        "probe_target": probe_result.get("probeTarget"),
+                        "last_online_at": now,
+                    }
+                )
+                connection.execute(
+                    """
+                    UPDATE servers SET
+                        address = :address, host = :host, port = :port,
+                        pack_url = :pack_url, pack_mode = :pack_mode,
+                        loader = :loader, auth = :auth, note = :note,
+                        version = :version, version_auto = :version_auto,
+                        multi_version = :multi_version,
+                        min_version = :min_version, max_version = :max_version,
+                        password_hash = :password_hash,
+                        players = :players, max_players = :max_players,
+                        protocol = :protocol, latency_ms = :latency_ms,
+                        detected_loader = :detected_loader,
+                        loader_confidence = :loader_confidence,
+                        mod_count = :mod_count, srv_used = :srv_used,
+                        probe_target = :probe_target, status = 'online',
+                        cover_status = 'queued', offline_since = NULL,
+                        last_online_at = :last_online_at, updated_at = :updated_at
+                    WHERE id = :id
+                    """,
+                    parameters,
+                )
+                record_probe_sample(
+                    connection,
+                    server_id,
+                    True,
+                    probe_result.get("latencyMs"),
+                )
+    except sqlite3.IntegrityError as error:
+        raise ValidationError("这个服务器已经在这里了。") from error
+
+    if probe_result is not None:
+        icon_path = COVER_DIR / f"{server_id}-icon.webp"
+        if probe_result.get("favicon"):
+            store_server_icon(server_id, probe_result.get("favicon"))
+        else:
+            try:
+                icon_path.unlink(missing_ok=True)
+            except OSError:
+                LOGGER.warning("unable to remove stale icon id=%s", server_id)
+    COVER_QUEUE.put(server_id)
+    if new_password:
+        revoke_management_sessions(server_id)
+    updated = get_server(server_id)
+    if updated is None:
+        raise RuntimeError("server update failed")
+    return row_to_payload(updated)
+
+
+def delete_server(server_id: str, client: str, management_token: str) -> None:
+    require_management_session(server_id, client, management_token)
+    with connect_db() as connection:
+        cursor = connection.execute("DELETE FROM servers WHERE id = ?", (server_id,))
+        if cursor.rowcount != 1:
+            raise ApiError("这个服已经不在了。", status=404)
+    revoke_management_sessions(server_id)
+    for suffix in (".webp", "-icon.webp", "-share.jpg"):
+        try:
+            (COVER_DIR / f"{server_id}{suffix}").unlink(missing_ok=True)
+        except OSError:
+            LOGGER.warning("unable to remove server asset id=%s suffix=%s", server_id, suffix)
+
+
 class FuneHandler(BaseHTTPRequestHandler):
-    server_version = "FuneProbe/2.0"
+    server_version = "FuneProbe/2.1"
     sys_version = ""
 
     def _send_json(self, status: int, payload: dict[str, object]) -> None:
@@ -1684,6 +2148,32 @@ class FuneHandler(BaseHTTPRequestHandler):
         self._send_html(200, document, head_only)
         return True
 
+    def _read_json(self) -> dict[str, object]:
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError as error:
+            raise ValidationError("提交格式不正确。") from error
+        if not 1 <= content_length <= MAX_BODY_BYTES:
+            raise ValidationError("提交内容太大了。")
+        payload = json.loads(self.rfile.read(content_length))
+        if not isinstance(payload, dict):
+            raise ValidationError("提交格式不正确。")
+        return payload
+
+    def _client(self) -> str:
+        return self.headers.get("X-Real-IP") or self.client_address[0]
+
+    def _management_token(self) -> str:
+        scheme, separator, token = self.headers.get("Authorization", "").partition(
+            " "
+        )
+        if separator and scheme.lower() == "bearer":
+            return token.strip()
+        return ""
+
+    def _send_api_error(self, error: ApiError) -> None:
+        self._send_json(error.status, {"error": str(error), **error.details})
+
     def do_GET(self) -> None:
         path = urlparse(self.path).path
         if self._send_share_page(path):
@@ -1714,29 +2204,75 @@ class FuneHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
-        if path not in {"/api/probe", "/api/servers"}:
+        manage_match = re.fullmatch(
+            r"/api/servers/([0-9a-f]{16})/manage", path
+        )
+        if path not in {"/api/probe", "/api/servers"} and manage_match is None:
             self._send_json(404, {"error": "没有这个入口。"})
             return
         try:
-            content_length = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= content_length <= MAX_BODY_BYTES:
-                raise ValidationError("提交内容太大了。")
-            payload = json.loads(self.rfile.read(content_length))
-            if not isinstance(payload, dict):
-                raise ValidationError("提交格式不正确。")
-            client = self.headers.get("X-Real-IP") or self.client_address[0]
+            payload = self._read_json()
+            client = self._client()
+            if manage_match is not None:
+                access = authenticate_management(
+                    manage_match.group(1), payload.get("password", ""), client
+                )
+                self._send_json(200, access)
+                return
             if path == "/api/probe":
                 self._send_json(200, {"probe": inspect_server(payload, client)})
                 return
             server = create_server(payload, client)
             self._send_json(201, {"server": server})
-        except ValidationError as error:
-            self._send_json(400, {"error": str(error)})
+        except ApiError as error:
+            self._send_api_error(error)
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._send_json(400, {"error": "提交格式不正确。"})
         except Exception:
-            LOGGER.exception("unhandled publish error")
+            LOGGER.exception("unhandled POST error path=%s", path)
             self._send_json(500, {"error": "探针暂时没接住，请稍后再试。"})
+
+    def do_PUT(self) -> None:
+        path = urlparse(self.path).path
+        server_match = re.fullmatch(r"/api/servers/([0-9a-f]{16})", path)
+        if server_match is None:
+            self._send_json(404, {"error": "没有这个入口。"})
+            return
+        try:
+            payload = self._read_json()
+            server = update_server(
+                server_match.group(1),
+                payload,
+                self._client(),
+                self._management_token(),
+            )
+            self._send_json(200, {"server": server})
+        except ApiError as error:
+            self._send_api_error(error)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json(400, {"error": "提交格式不正确。"})
+        except Exception:
+            LOGGER.exception("unhandled PUT error path=%s", path)
+            self._send_json(500, {"error": "修改没有保存，请稍后再试。"})
+
+    def do_DELETE(self) -> None:
+        path = urlparse(self.path).path
+        server_match = re.fullmatch(r"/api/servers/([0-9a-f]{16})", path)
+        if server_match is None:
+            self._send_json(404, {"error": "没有这个入口。"})
+            return
+        try:
+            delete_server(
+                server_match.group(1),
+                self._client(),
+                self._management_token(),
+            )
+            self._send_json(200, {"deleted": True})
+        except ApiError as error:
+            self._send_api_error(error)
+        except Exception:
+            LOGGER.exception("unhandled DELETE error path=%s", path)
+            self._send_json(500, {"error": "删除没有完成，请稍后再试。"})
 
     def log_message(self, format_string: str, *args: object) -> None:
         LOGGER.info("http client=%s %s", self.client_address[0], format_string % args)
