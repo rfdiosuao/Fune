@@ -21,7 +21,7 @@
 [![立即找服](https://img.shields.io/badge/立即找服-打开服呢-FF5A1F?style=for-the-badge&logo=googlechrome&logoColor=white)](https://fune.heang.top)
 [![提交问题](https://img.shields.io/badge/提交问题-GitHub_Issues-181717?style=for-the-badge&logo=github)](https://github.com/rfdiosuao/Fune/issues/new/choose)
 
-[在线体验](https://fune.heang.top) · [功能特性](#-功能特性) · [快速开始](#-快速开始) · [部署说明](#-生产部署) · [参与贡献](CONTRIBUTING.md) · [赞助支持](#-赞助支持)
+[在线体验](https://fune.heang.top) · [功能特性](#-功能特性) · [快速开始](#-快速开始) · [部署说明](#-生产部署) · [参与贡献](CONTRIBUTING.md) · [加入群聊](#-加入群聊) · [赞助支持](#-赞助支持)
 
 ---
 
@@ -177,6 +177,18 @@ Bug、功能建议、文档改进和代码贡献都欢迎。开始前请阅读 [
 <a href="https://github.com/rfdiosuao/Fune/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=rfdiosuao/Fune" alt="服呢贡献者" />
 </a>
+
+## 💬 加入群聊
+
+想找人联机、分享服务器，或者交流服呢的建议，欢迎加入 QQ 群 **1072757606**。
+
+<div align="center">
+
+<img src="public/qq-group.png" alt="服呢 QQ 群 1072757606 二维码" width="360" />
+
+**扫码加入服呢群聊**
+
+</div>
 
 ## 💚 赞助支持
 
