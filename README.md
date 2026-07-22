@@ -1,5 +1,7 @@
 <div align="center">
 
+<strong>简体中文</strong> · <a href="README.en.md">English</a>
+
 <a href="https://fune.heang.top">
   <img src="public/fune-icon-512.png" alt="服呢 Fune Logo" width="132" />
 </a>
