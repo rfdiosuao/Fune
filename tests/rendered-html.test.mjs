@@ -125,6 +125,10 @@ test("发布入口使用弹窗与兼容海报", async () => {
     new URL("../deploy/nginx-fune.conf", import.meta.url),
     "utf8",
   );
+  const cloudflareGuard = await readFile(
+    new URL("../deploy/fune-cloudflare-allow.conf", import.meta.url),
+    "utf8",
+  );
   const service = await readFile(
     new URL("../deploy/fune-api.service", import.meta.url),
     "utf8",
@@ -200,6 +204,12 @@ test("发布入口使用弹窗与兼容海报", async () => {
   assert.match(nginx, /location ~ "\^\/s\/\[0-9a-f\]\{16\}/);
   assert.match(nginx, /proxy_pass http:\/\/127\.0\.0\.1:18794/);
   assert.match(nginx, /limit_except GET POST PUT DELETE/);
+  assert.match(nginx, /if \(\$fune_from_cloudflare = 0\)/);
+  assert.match(
+    cloudflareGuard,
+    /geo \$realip_remote_addr \$fune_from_cloudflare/,
+  );
+  assert.doesNotMatch(cloudflareGuard, /^deny all;/m);
   assert.match(service, /-g www-data -m 0710 \/var\/lib\/fune/);
   assert.match(service, /-g www-data -m 0750 \/var\/lib\/fune\/covers/);
   assert.ok(compatiblePoster.size < 300_000);
