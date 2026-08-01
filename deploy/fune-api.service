@@ -13,7 +13,6 @@ Environment=FUNE_HOST=127.0.0.1
 Environment=FUNE_PORT=18794
 Environment=FUNE_DB_PATH=/var/lib/fune/fune.db
 Environment=FUNE_COVER_DIR=/var/lib/fune/covers
-Environment=FUNE_IMAGE_API_URL=http://127.0.0.1:3002/v1/images/generations
 EnvironmentFile=-/etc/fune-api.env
 # Keep the database private while allowing Nginx to traverse only the public
 # cover directory. The fixed commands run as root before the sandboxed service.
