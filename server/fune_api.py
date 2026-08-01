@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -50,6 +51,9 @@ IMAGE_API_URL = os.environ.get(
     "http://127.0.0.1:3002/v1/images/generations",
 )
 IMAGE_MODEL = os.environ.get("FUNE_IMAGE_MODEL", "gpt-image-2")
+IMAGE_API_KEY = os.environ.get(
+    "FUNE_IMAGE_API_KEY", os.environ.get("FUNE_TEXT_API_KEY", "")
+)
 TEXT_API_URL = os.environ.get("FUNE_TEXT_API_URL", "").rstrip("/")
 TEXT_API_KEY = os.environ.get("FUNE_TEXT_API_KEY", "")
 TEXT_MODEL = os.environ.get("FUNE_TEXT_MODEL", "gpt-5.6-luna")
@@ -61,6 +65,8 @@ MAX_BODY_BYTES = 16_384
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_ICON_BYTES = 128 * 1024
 MAX_DAILY_COVERS = int(os.environ.get("FUNE_MAX_DAILY_COVERS", "60"))
+COVER_MAX_ATTEMPTS = int(os.environ.get("FUNE_COVER_MAX_ATTEMPTS", "6"))
+COVER_RETRY_DELAYS = (60, 5 * 60, 15 * 60, 60 * 60, 6 * 60 * 60)
 PASSWORD_MIN_LENGTH = 6
 PASSWORD_MAX_LENGTH = 128
 PASSWORD_HASH_ITERATIONS = 310_000
@@ -177,6 +183,8 @@ logging.basicConfig(
 LOGGER = logging.getLogger("fune")
 
 COVER_QUEUE: queue.Queue[str] = queue.Queue()
+COVER_PENDING: set[str] = set()
+COVER_PENDING_LOCK = threading.Lock()
 STOP_EVENT = threading.Event()
 PROBE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="mc-probe")
 PROBE_ACTIVE: set[str] = set()
@@ -311,6 +319,9 @@ def init_storage() -> None:
                 probe_target TEXT,
                 status TEXT NOT NULL DEFAULT 'checking',
                 cover_status TEXT NOT NULL DEFAULT 'queued',
+                cover_attempts INTEGER NOT NULL DEFAULT 0,
+                cover_next_retry_at INTEGER,
+                cover_last_error TEXT,
                 offline_since TEXT,
                 last_online_at TEXT,
                 created_at TEXT NOT NULL,
@@ -343,6 +354,9 @@ def init_storage() -> None:
             "min_version": "TEXT",
             "max_version": "TEXT",
             "password_hash": "TEXT",
+            "cover_attempts": "INTEGER NOT NULL DEFAULT 0",
+            "cover_next_retry_at": "INTEGER",
+            "cover_last_error": "TEXT",
         }
         for column, definition in migrations.items():
             if column not in columns:
@@ -368,6 +382,12 @@ def init_storage() -> None:
             "CREATE INDEX IF NOT EXISTS idx_servers_offline ON servers(offline_since)"
         )
         connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_servers_cover_retry
+            ON servers(cover_status, cover_next_retry_at)
+            """
+        )
+        connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_probe_samples_time ON probe_samples(checked_at)"
         )
         connection.execute(
@@ -387,6 +407,7 @@ def init_storage() -> None:
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_management_failures_lock ON management_failures(locked_until)"
         )
+        connection.execute("PRAGMA optimize")
 
 
 def parse_address(raw: str) -> tuple[str, int, str]:
@@ -598,7 +619,6 @@ def check_inspect_rate_limit(client: str) -> None:
 
 
 def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
-    cover_ready = row["cover_status"] == "ready"
     cover_path = COVER_DIR / f"{row['id']}.webp"
     icon_path = COVER_DIR / f"{row['id']}-icon.webp"
     icon_url = None
@@ -664,9 +684,8 @@ def row_to_payload(row: sqlite3.Row) -> dict[str, object]:
         "lastOnlineAt": row["last_online_at"],
         "status": row["status"],
         "coverStatus": row["cover_status"],
-        "coverUrl": f"/covers/{row['id']}.webp"
-        if cover_ready and cover_path.is_file()
-        else None,
+        # Keep the last known-good cover visible while a replacement retries.
+        "coverUrl": f"/covers/{row['id']}.webp" if cover_path.is_file() else None,
         "iconUrl": icon_url,
         "passwordProtected": bool(row["password_hash"]),
     }
@@ -1605,13 +1624,90 @@ def _download_generated_image(payload: dict[str, object]) -> bytes:
     return image
 
 
+def _request_cover_image(prompt: str) -> bytes:
+    body = json.dumps(
+        {
+            "model": IMAGE_MODEL,
+            "prompt": prompt,
+            "n": 1,
+            "size": "1536x1024",
+            "quality": "medium",
+        }
+    ).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if IMAGE_API_KEY:
+        headers["Authorization"] = f"Bearer {IMAGE_API_KEY}"
+    request = Request(IMAGE_API_URL, data=body, method="POST", headers=headers)
+    with urlopen(request, timeout=240) as response:
+        response_body = response.read(MAX_IMAGE_BYTES + 1)
+    if len(response_body) > MAX_IMAGE_BYTES:
+        raise ValueError("image API response is too large")
+    return _download_generated_image(json.loads(response_body))
+
+
+def _cover_failure_details(error: Exception) -> tuple[str, bool]:
+    if isinstance(error, HTTPError):
+        return f"http_{error.code}", error.code == 429 or error.code >= 500
+    if isinstance(error, (URLError, TimeoutError, ConnectionError)):
+        return "network", True
+    if isinstance(error, UnidentifiedImageError):
+        return "invalid_image", True
+    if isinstance(error, json.JSONDecodeError):
+        return "invalid_json", True
+    if isinstance(error, ValueError):
+        return "invalid_response", True
+    if isinstance(error, OSError):
+        return "io_error", True
+    return type(error).__name__.lower(), False
+
+
+def record_cover_failure(server_id: str, error: Exception) -> None:
+    error_code, retryable = _cover_failure_details(error)
+    with connect_db() as connection:
+        row = connection.execute(
+            "SELECT cover_attempts FROM servers WHERE id = ?", (server_id,)
+        ).fetchone()
+        if row is None:
+            return
+        attempts = int(row["cover_attempts"] or 0) + 1
+        cover_path = COVER_DIR / f"{server_id}.webp"
+        if retryable and attempts < COVER_MAX_ATTEMPTS:
+            delay = COVER_RETRY_DELAYS[min(attempts - 1, len(COVER_RETRY_DELAYS) - 1)]
+            status = "queued"
+            next_retry_at: int | None = int(time.time()) + delay
+        else:
+            delay = None
+            status = "ready" if cover_path.is_file() else "failed"
+            next_retry_at = None
+        connection.execute(
+            """
+            UPDATE servers SET
+                cover_status = ?, cover_attempts = ?, cover_next_retry_at = ?,
+                cover_last_error = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (status, attempts, next_retry_at, error_code, iso_now(), server_id),
+        )
+    LOGGER.warning(
+        "cover failed id=%s reason=%s attempt=%s retry_in=%s",
+        server_id,
+        error_code,
+        attempts,
+        delay,
+    )
+
+
 def generate_cover(server_id: str) -> None:
     row = get_server(server_id)
     if row is None or row["cover_status"] == "ready":
         return
     with connect_db() as connection:
         connection.execute(
-            "UPDATE servers SET cover_status = 'generating', updated_at = ? WHERE id = ?",
+            """
+            UPDATE servers SET cover_status = 'generating',
+                cover_next_retry_at = NULL, updated_at = ?
+            WHERE id = ?
+            """,
             (iso_now(), server_id),
         )
 
@@ -1619,26 +1715,18 @@ def generate_cover(server_id: str) -> None:
     social_temporary_path: Path | None = None
     try:
         prompt = build_cover_prompt(row["note"], row["version"], row["auth"])
-        body = json.dumps(
-            {
-                "model": IMAGE_MODEL,
-                "prompt": prompt,
-                "n": 1,
-                "size": "1536x1024",
-                "quality": "medium",
-            }
-        ).encode("utf-8")
-        request = Request(
-            IMAGE_API_URL,
-            data=body,
-            method="POST",
-            headers={"Content-Type": "application/json"},
-        )
-        with urlopen(request, timeout=240) as response:
-            response_body = response.read(MAX_IMAGE_BYTES + 1)
-        if len(response_body) > MAX_IMAGE_BYTES:
-            raise ValueError("image API response is too large")
-        image_bytes = _download_generated_image(json.loads(response_body))
+        try:
+            image_bytes = _request_cover_image(prompt)
+        except HTTPError as error:
+            if error.code not in {400, 422}:
+                raise
+            LOGGER.info("cover prompt fallback id=%s status=%s", server_id, error.code)
+            fallback_prompt = build_cover_prompt(
+                "A welcoming community survival world with a distinctive voxel landmark",
+                row["version"],
+                row["auth"],
+            )
+            image_bytes = _request_cover_image(fallback_prompt)
 
         temporary_path = COVER_DIR / f".{server_id}-{uuid.uuid4().hex}.webp"
         social_temporary_path = (
@@ -1672,7 +1760,12 @@ def generate_cover(server_id: str) -> None:
         os.chmod(social_final_path, 0o644)
         with connect_db() as connection:
             connection.execute(
-                "UPDATE servers SET cover_status = 'ready', updated_at = ? WHERE id = ?",
+                """
+                UPDATE servers SET cover_status = 'ready', cover_attempts = 0,
+                    cover_next_retry_at = NULL, cover_last_error = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                """,
                 (iso_now(), server_id),
             )
         LOGGER.info(
@@ -1687,12 +1780,7 @@ def generate_cover(server_id: str) -> None:
         json.JSONDecodeError,
         UnidentifiedImageError,
     ) as error:
-        LOGGER.warning("cover failed id=%s reason=%s", server_id, type(error).__name__)
-        with connect_db() as connection:
-            connection.execute(
-                "UPDATE servers SET cover_status = 'failed', updated_at = ? WHERE id = ?",
-                (iso_now(), server_id),
-            )
+        record_cover_failure(server_id, error)
     finally:
         for candidate in (temporary_path, social_temporary_path):
             if candidate is None:
@@ -1712,7 +1800,32 @@ def cover_worker() -> None:
         try:
             generate_cover(server_id)
         finally:
+            with COVER_PENDING_LOCK:
+                COVER_PENDING.discard(server_id)
             COVER_QUEUE.task_done()
+
+
+def enqueue_cover(server_id: str) -> None:
+    with COVER_PENDING_LOCK:
+        if server_id in COVER_PENDING:
+            return
+        COVER_PENDING.add(server_id)
+    COVER_QUEUE.put(server_id)
+
+
+def enqueue_due_covers() -> None:
+    now = int(time.time())
+    with connect_db() as connection:
+        rows = connection.execute(
+            """
+            SELECT id FROM servers
+            WHERE cover_status = 'queued'
+              AND (cover_next_retry_at IS NULL OR cover_next_retry_at <= ?)
+            """,
+            (now,),
+        ).fetchall()
+    for row in rows:
+        enqueue_cover(row["id"])
 
 
 def remove_expired_servers() -> None:
@@ -1744,6 +1857,7 @@ def remove_expired_servers() -> None:
 def scheduler() -> None:
     while not STOP_EVENT.is_set():
         remove_expired_servers()
+        enqueue_due_covers()
         with connect_db() as connection:
             ids = [
                 row["id"]
@@ -1856,7 +1970,12 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                 "SELECT COUNT(*) FROM servers WHERE created_at >= ?",
                 (daily_cutoff,),
             ).fetchone()[0]
-            cover_status = "queued" if recent_covers < MAX_DAILY_COVERS else "failed"
+            cover_status = "queued"
+            cover_next_retry_at = (
+                None
+                if recent_covers < MAX_DAILY_COVERS
+                else int(time.time()) + 24 * 60 * 60
+            )
             connection.execute(
                 """
                 INSERT INTO servers (
@@ -1864,14 +1983,15 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                     note, version, version_auto, multi_version, min_version,
                     max_version, players, max_players, protocol, latency_ms,
                     detected_loader, loader_confidence, mod_count, srv_used,
-                    probe_target, status, cover_status, last_online_at, created_at,
-                    updated_at, password_hash
+                    probe_target, status, cover_status, cover_next_retry_at,
+                    last_online_at, created_at, updated_at, password_hash
                 ) VALUES (
                     :id, :address, :host, :port, :pack_url, :pack_mode, :loader,
                     :auth, :note, :version, :version_auto, :multi_version,
                     :min_version, :max_version, :players, :max_players, :protocol,
                     :latency_ms, :detected_loader, :loader_confidence, :mod_count,
                     :srv_used, :probe_target, 'online', :cover_status,
+                    :cover_next_retry_at,
                     :last_online_at, :created_at, :updated_at, :password_hash
                 )
                 """,
@@ -1902,6 +2022,7 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
                     "srv_used": 1 if probe_result.get("srvUsed") else 0,
                     "probe_target": probe_result.get("probeTarget"),
                     "cover_status": cover_status,
+                    "cover_next_retry_at": cover_next_retry_at,
                     "last_online_at": now,
                     "created_at": now,
                     "updated_at": now,
@@ -1918,8 +2039,8 @@ def create_server(payload: dict[str, object], client: str) -> dict[str, object]:
         raise ValidationError("这个服务器已经在这里了。") from error
 
     store_server_icon(server_id, probe_result.get("favicon"))
-    if cover_status == "queued":
-        COVER_QUEUE.put(server_id)
+    if cover_status == "queued" and cover_next_retry_at is None:
+        enqueue_cover(server_id)
     row = get_server(server_id)
     if row is None:
         raise RuntimeError("server insert failed")
@@ -2020,6 +2141,8 @@ def update_server(
                         multi_version = :multi_version,
                         min_version = :min_version, max_version = :max_version,
                         password_hash = :password_hash, cover_status = 'queued',
+                        cover_attempts = 0, cover_next_retry_at = NULL,
+                        cover_last_error = NULL,
                         updated_at = :updated_at
                     WHERE id = :id
                     """,
@@ -2058,7 +2181,9 @@ def update_server(
                         loader_confidence = :loader_confidence,
                         mod_count = :mod_count, srv_used = :srv_used,
                         probe_target = :probe_target, status = 'online',
-                        cover_status = 'queued', offline_since = NULL,
+                        cover_status = 'queued', cover_attempts = 0,
+                        cover_next_retry_at = NULL, cover_last_error = NULL,
+                        offline_since = NULL,
                         last_online_at = :last_online_at, updated_at = :updated_at
                     WHERE id = :id
                     """,
@@ -2082,7 +2207,7 @@ def update_server(
                 icon_path.unlink(missing_ok=True)
             except OSError:
                 LOGGER.warning("unable to remove stale icon id=%s", server_id)
-    COVER_QUEUE.put(server_id)
+    enqueue_cover(server_id)
     if new_password:
         revoke_management_sessions(server_id)
     updated = get_server(server_id)
@@ -2281,14 +2406,13 @@ class FuneHandler(BaseHTTPRequestHandler):
 def main() -> None:
     init_storage()
     with connect_db() as connection:
-        queued = connection.execute(
-            "SELECT id FROM servers WHERE cover_status IN ('queued', 'generating')"
-        ).fetchall()
         connection.execute(
-            "UPDATE servers SET cover_status = 'queued' WHERE cover_status = 'generating'"
+            """
+            UPDATE servers SET cover_status = 'queued', cover_next_retry_at = 0
+            WHERE cover_status = 'generating'
+            """
         )
-    for row in queued:
-        COVER_QUEUE.put(row["id"])
+    enqueue_due_covers()
 
     threading.Thread(target=cover_worker, name="cover-worker", daemon=True).start()
     threading.Thread(target=scheduler, name="probe-scheduler", daemon=True).start()

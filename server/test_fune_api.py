@@ -6,6 +6,7 @@ import unittest
 from io import BytesIO
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 
 import fune_api
 from PIL import Image
@@ -198,6 +199,7 @@ class PublishTests(unittest.TestCase):
         )
         self.password_iterations_patch.start()
         fune_api.MANAGEMENT_SESSIONS.clear()
+        fune_api.COVER_PENDING.clear()
         fune_api.init_storage()
         self.payload = {
             "address": "mc.example.com",
@@ -212,6 +214,7 @@ class PublishTests(unittest.TestCase):
 
     def tearDown(self):
         fune_api.MANAGEMENT_SESSIONS.clear()
+        fune_api.COVER_PENDING.clear()
         self.password_iterations_patch.stop()
         self.cover_patch.stop()
         self.db_patch.stop()
@@ -236,7 +239,15 @@ class PublishTests(unittest.TestCase):
                 ).fetchall()
             }
         self.assertTrue(
-            {"multi_version", "min_version", "max_version", "password_hash"}
+            {
+                "multi_version",
+                "min_version",
+                "max_version",
+                "password_hash",
+                "cover_attempts",
+                "cover_next_retry_at",
+                "cover_last_error",
+            }
             <= columns
         )
         self.assertIn("management_failures", tables)
@@ -617,7 +628,10 @@ class PublishTests(unittest.TestCase):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = b"{}"
         with (
-            mock.patch.object(fune_api, "urlopen", return_value=response),
+            mock.patch.object(
+                fune_api, "urlopen", return_value=response
+            ) as mocked_urlopen,
+            mock.patch.object(fune_api, "IMAGE_API_KEY", "image-secret"),
             mock.patch.object(
                 fune_api,
                 "_download_generated_image",
@@ -626,6 +640,9 @@ class PublishTests(unittest.TestCase):
         ):
             fune_api.generate_cover(server["id"])
 
+        request = mocked_urlopen.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer image-secret")
+
         with Image.open(fune_api.COVER_DIR / f"{server['id']}.webp") as cover:
             self.assertEqual(cover.size, (768, 512))
         with Image.open(
@@ -633,6 +650,94 @@ class PublishTests(unittest.TestCase):
         ) as social_cover:
             self.assertEqual(social_cover.format, "JPEG")
             self.assertEqual(social_cover.size, (1200, 800))
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(
+        fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT
+    )
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={
+            "players": 1,
+            "maxPlayers": 10,
+            "version": "1.21.1",
+            "latencyMs": 51,
+        },
+    )
+    def test_cover_failure_keeps_old_cover_and_schedules_retry(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        server = fune_api.create_server(self.payload, "198.51.100.12")
+        old_cover = fune_api.COVER_DIR / f"{server['id']}.webp"
+        old_cover.write_bytes(b"last-known-good")
+        error = HTTPError(
+            "https://images.example.test/v1/images/generations",
+            503,
+            "Unavailable",
+            hdrs=None,
+            fp=None,
+        )
+        with mock.patch.object(fune_api, "urlopen", side_effect=error):
+            fune_api.generate_cover(server["id"])
+
+        row = fune_api.get_server(server["id"])
+        self.assertIsNotNone(row)
+        assert row is not None
+        self.assertEqual(row["cover_status"], "queued")
+        self.assertEqual(row["cover_attempts"], 1)
+        self.assertGreater(row["cover_next_retry_at"], int(time.time()))
+        self.assertEqual(
+            fune_api.row_to_payload(row)["coverUrl"],
+            f"/covers/{server['id']}.webp",
+        )
+
+    @mock.patch.object(fune_api.COVER_QUEUE, "put")
+    @mock.patch.object(fune_api, "check_rate_limit")
+    @mock.patch.object(
+        fune_api, "resolve_minecraft_endpoint", return_value=PUBLIC_ENDPOINT
+    )
+    @mock.patch.object(
+        fune_api,
+        "ping_minecraft",
+        return_value={
+            "players": 1,
+            "maxPlayers": 10,
+            "version": "1.21.1",
+            "latencyMs": 51,
+        },
+    )
+    def test_cover_prompt_rejection_uses_safe_fallback(
+        self, _ping, _resolve, _rate, _queue_put
+    ):
+        server = fune_api.create_server(self.payload, "198.51.100.13")
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"{}"
+        rejected = HTTPError(
+            "https://images.example.test/v1/images/generations",
+            400,
+            "Bad request",
+            hdrs=None,
+            fp=None,
+        )
+        with (
+            mock.patch.object(
+                fune_api, "urlopen", side_effect=[rejected, response]
+            ) as mocked_urlopen,
+            mock.patch.object(
+                fune_api,
+                "_download_generated_image",
+                return_value=make_cover_image(),
+            ),
+        ):
+            fune_api.generate_cover(server["id"])
+
+        self.assertEqual(mocked_urlopen.call_count, 2)
+        row = fune_api.get_server(server["id"])
+        self.assertIsNotNone(row)
+        assert row is not None
+        self.assertEqual(row["cover_status"], "ready")
 
 
 class InspectTests(unittest.TestCase):

@@ -129,7 +129,9 @@ python server/fune_api.py
 | `FUNE_TEXT_API_KEY` | 空 | 文本接口密钥 |
 | `FUNE_TEXT_MODEL` | `gpt-5.6-luna` | 文本模型名 |
 | `FUNE_IMAGE_API_URL` | `http://127.0.0.1:3002/v1/images/generations` | OpenAI 兼容图片生成接口 |
+| `FUNE_IMAGE_API_KEY` | 复用 `FUNE_TEXT_API_KEY` | 图片接口密钥；生产环境建议显式配置 |
 | `FUNE_IMAGE_MODEL` | `gpt-image-2` | 图片模型名 |
+| `FUNE_COVER_MAX_ATTEMPTS` | `6` | 临时失败时的封面生成最大尝试次数 |
 
 ## 📦 生产部署
 
